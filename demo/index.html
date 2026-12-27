@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>帧记 · 视频笔记</title><link rel="stylesheet" href="style.css">
+<body>
+<aside>
+<div class="brand"><b><i data-i="audio-lines"></i></b>帧记<button data-i="panel-left" title="收起侧栏" onclick="sidebar()"></button></div>
+<button class="primary" onclick="openImport()"><i data-i="plus"></i>导入视频</button>
+<label class="search"><i data-i="search"></i><input type="search" id="query" aria-label="搜索笔记" placeholder="搜索笔记"><kbd>Ctrl K</kbd></label>
+<nav></nav>
+<button class="about" onclick="help.showModal()"><i data-i="info"></i>演示说明</button>
+</aside>
+<div id="shade" onclick="sidebar()"></div>
+<main>
+<header><button id="open" data-i="panel-left" title="展开侧栏" onclick="sidebar()"></button><span class="crumb">我的笔记</span><i class="crumb" data-i="chevron-right"></i><strong id="name"></strong><small id="status"></small><button id="export" onclick="downloadNote()"><i data-i="download"></i>导出 MD</button></header>
+<div id="workspace">
+<section id="left">
+<div id="player">
+<img id="frame" alt="课程演示画面"><video playsinline hidden></video>
+<div class="control"><input id="progress" type="range" aria-label="视频进度" min="0" step=".1">
+<div><button data-i="play" title="播放" id="play"></button><span id="time"></span>
+<button id="speed" title="调整倍速">1×</button><button data-i="volume-x" id="volume" title="静音示例"></button><button data-i="maximize" title="全屏" onclick="full()"></button></div></div>
+</div>
+<button id="transcriptToggle" aria-controls="transcript" aria-expanded="false" onclick="showTranscript(transcript.hidden)"><i data-i="audio-lines"></i>转写原文<i data-i="chevron-down"></i></button>
+<div id="transcript" hidden>
+<div class="tools"><button id="follow" aria-pressed="true" onclick="toggleFollow()"><i data-i="locate-fixed"></i>跟随播放</button><button data-i="search" title="搜索原文" onclick="findText()"></button></div>
+<input id="filter" type="search" aria-label="搜索原文" placeholder="搜索原文…" hidden>
+<div id="lines"></div>
+</div>
+</section>
+<section id="right">
+<div class="tools"><button class="tab active" onclick="tab(false)"><i data-i="notebook-pen"></i>智能笔记</button><button class="tab" onclick="tab(true)"><i data-i="list-tree"></i>大纲</button>
+<button title="复制 Markdown" data-i="copy" onclick="copyNote()"></button><button title="专注模式" id="focus" data-i="expand" onclick="focusNote()"></button></div>
+<article></article><div id="outline" hidden></div>
+</section>
+</div>
+</main>
+<dialog id="importer"><button data-i="x" title="关闭" onclick="importer.close()"></button><h2>导入视频</h2>
+<div id="pick"><label id="drop"><i data-i="upload-cloud"></i><b>拖入视频，或点击选择文件</b>MP4、MOV、WebM、MKV<input type="file" accept="video/*,.mkv,.mov" aria-label="选择本地视频"></label>
+<p>视频仅在浏览器本地预览。转写和笔记均使用示例数据，不会上传文件。</p>
+<button class="primary" onclick="generate()">用示例视频体验</button></div>
+<div id="loading" hidden><p></p><progress max="100"></progress><p>正在模拟处理，未调用云端服务。</p></div></dialog>
+<dialog id="help"><button data-i="x" title="关闭" onclick="help.close()"></button><h2>体验帧记</h2><p>点击蓝色时间戳回看视频。点开「转写原文」可搜索并定位原话。直接点击笔记修改内容，选中文字可以加粗。按 Ctrl + K 搜索历史笔记。</p><p>示例播放使用无声风景图片。内置笔记的修改保存在当前浏览器，导入的视频和对应笔记仅本次打开有效，请及时导出。</p><p>示例配图来自 Unsplash，图标来自 Lucide。</p></dialog>
+<div id="format" hidden><button onclick="formatText('bold')"><b>B</b></button><button onclick="formatText('italic')"><em>I</em></button><button onclick="formatText('removeFormat')">清除格式</button></div>
+<div id="toast" role="status" hidden></div>
+<script src="icons.js"></script><script src="samples.js"></script><script src="app.js"></script>
