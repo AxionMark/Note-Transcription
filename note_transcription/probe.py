@@ -19,6 +19,7 @@ class MediaInfo:
     width: int | None
     height: int | None
     video_codec: str | None
+    pixel_format: str | None
     audio_codec: str | None
     has_audio: bool
     format_name: str
@@ -32,7 +33,7 @@ def _number(value: object) -> float | None:
     return parsed if parsed > 0 else None
 
 
-def probe(video_path: Path, ffprobe: str | None = None) -> MediaInfo:
+def probe(video_path: Path, ffprobe: str | None = None, require_video: bool = True) -> MediaInfo:
     exe = ffprobe or shutil.which("ffprobe")
     if exe is None:
         raise ProbeError("找不到 ffprobe。请先安装 ffmpeg，并确认它在 PATH 里。")
@@ -70,17 +71,22 @@ def probe(video_path: Path, ffprobe: str | None = None) -> MediaInfo:
 
     streams = payload.get("streams") or []
     video = next((s for s in streams if s.get("codec_type") == "video"), None)
-    if video is None:
-        raise ProbeError(f"{video_path.name} 里没有视频轨道，帧记只接受本地视频文件。")
-
     audio = next((s for s in streams if s.get("codec_type") == "audio"), None)
+    if video is None:
+        if require_video:
+            raise ProbeError(f"{video_path.name} 里没有视频轨道，帧记只接受本地视频文件。")
+        if audio is None:
+            raise ProbeError(f"{video_path.name} 里既没有视频轨也没有音频轨。")
+
     fmt = payload.get("format") or {}
+    reference = video or audio
 
     return MediaInfo(
-        duration_seconds=_number(fmt.get("duration")) or _number(video.get("duration")),
-        width=video.get("width"),
-        height=video.get("height"),
-        video_codec=video.get("codec_name"),
+        duration_seconds=_number(fmt.get("duration")) or _number(reference.get("duration")),
+        width=video.get("width") if video else None,
+        height=video.get("height") if video else None,
+        video_codec=video.get("codec_name") if video else None,
+        pixel_format=video.get("pix_fmt") if video else None,
         audio_codec=audio.get("codec_name") if audio else None,
         has_audio=audio is not None,
         format_name=fmt.get("format_name") or "",

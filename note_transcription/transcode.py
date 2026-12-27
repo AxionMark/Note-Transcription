@@ -1,0 +1,155 @@
+"""一次 ffmpeg 调用同时产出浏览器可播的 mp4 和转写用的 wav。"""
+
+from __future__ import annotations
+
+import os
+import shutil
+import subprocess
+import time
+from dataclasses import dataclass
+from pathlib import Path
+
+from .probe import MediaInfo, ProbeError, probe
+from .storage import now_stamp
+
+PLAYBACK_FILE = "playback.mp4"
+AUDIO_FILE = "audio.wav"
+SAMPLE_RATE = 16000
+COPY_SAFE_PIXEL_FORMATS = {"yuv420p", "yuvj420p"}
+
+
+class TranscodeError(Exception):
+    """ffmpeg 缺失、失败或产物不可用。"""
+
+
+@dataclass(frozen=True)
+class Prepared:
+    playback: dict
+    audio: dict | None
+    elapsed_seconds: float
+    silent: bool
+
+
+def _run_ffmpeg(args: list[str]) -> None:
+    exe = shutil.which("ffmpeg")
+    if exe is None:
+        raise TranscodeError("找不到 ffmpeg。请先安装 ffmpeg，并确认它在 PATH 里。")
+    command = [exe, "-hide_banner", "-nostdin", "-loglevel", "error", "-y", *args]
+    result = subprocess.run(
+        command,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        check=False,
+    )
+    if result.returncode != 0:
+        detail = (result.stderr or "").strip() or f"ffmpeg 退出码 {result.returncode}"
+        raise TranscodeError(detail)
+
+
+def _probe_output(part: Path, name: str, require_video: bool = True) -> MediaInfo:
+    if not part.exists() or part.stat().st_size == 0:
+        raise TranscodeError(f"ffmpeg 没有产出可用的 {name}。")
+    try:
+        return probe(part, require_video=require_video)
+    except ProbeError as exc:
+        raise TranscodeError(f"{name} 生成后读不回：{exc}") from exc
+
+
+def _discard(parts: list[Path]) -> None:
+    for part in parts:
+        if part.exists():
+            part.unlink()
+
+
+def _artifact(path: Path, **extra: object) -> dict:
+    return {"file": path.name, "size_bytes": path.stat().st_size, **extra}
+
+
+def artifacts_exist(record: dict, project_root: Path) -> bool:
+    artifacts = record.get("artifacts") or {}
+    required = ["playback"] + (["audio"] if record["media"]["has_audio"] else [])
+    for key in required:
+        entry = artifacts.get(key)
+        if entry is None or not (project_root / entry["file"]).exists():
+            return False
+    return True
+
+
+def _video_copy_supported(info: MediaInfo) -> bool:
+    return info.video_codec == "h264" and info.pixel_format in COPY_SAFE_PIXEL_FORMATS
+
+
+def prepare(video_path: Path, project_root: Path, info: MediaInfo) -> Prepared:
+    """源文件已是 H.264/yuv420p 时直接复制视频流，避免整片重编码。"""
+    playback = project_root / PLAYBACK_FILE
+    audio = project_root / AUDIO_FILE
+    part_playback = playback.with_name(playback.name + ".part")
+    part_audio = audio.with_name(audio.name + ".part")
+
+    if _video_copy_supported(info):
+        video_flags, video_mode = ["-c:v", "copy"], "copy"
+    else:
+        video_flags = ["-c:v", "libx264", "-preset", "veryfast", "-crf", "23", "-pix_fmt", "yuv420p"]
+        video_mode = "libx264"
+
+    args = ["-i", str(video_path), "-map", "0:v:0", *video_flags]
+    if info.has_audio:
+        if info.audio_codec == "aac":
+            audio_flags, audio_mode = ["-c:a", "copy"], "copy"
+        else:
+            audio_flags, audio_mode = ["-c:a", "aac", "-b:a", "160k"], "aac"
+        args += ["-map", "0:a:0", *audio_flags]
+    else:
+        audio_flags, audio_mode = [], None
+        args += ["-an"]
+    args += ["-sn", "-dn", "-movflags", "+faststart", "-f", "mp4", str(part_playback)]
+
+    if info.has_audio:
+        args += [
+            "-map", "0:a:0", "-vn", "-sn", "-dn",
+            "-ac", "1", "-ar", str(SAMPLE_RATE), "-c:a", "pcm_s16le",
+            "-f", "wav", str(part_audio),
+        ]
+
+    started = now_stamp()
+    clock = time.monotonic()
+    parts = [part_playback] + ([part_audio] if info.has_audio else [])
+    try:
+        _run_ffmpeg(args)
+        playback_info = _probe_output(part_playback, playback.name)
+        if playback_info.video_codec != "h264":
+            raise TranscodeError(f"{playback.name} 的视频编码是 {playback_info.video_codec}，浏览器播不了。")
+        if info.has_audio and playback_info.audio_codec != "aac":
+            raise TranscodeError(f"{playback.name} 的音频编码是 {playback_info.audio_codec}，不是 aac。")
+        if info.has_audio:
+            _probe_output(part_audio, audio.name, require_video=False)
+        os.replace(part_playback, playback)
+        if info.has_audio:
+            os.replace(part_audio, audio)
+    except (TranscodeError, ProbeError, OSError, KeyboardInterrupt) as exc:
+        _discard(parts)
+        if isinstance(exc, KeyboardInterrupt):
+            raise TranscodeError("转码被中断，半成品已删除。") from exc
+        raise
+    elapsed = round(time.monotonic() - clock, 1)
+    if not info.has_audio and audio.exists():
+        # 换过素材后可能留下上一轮的 wav，留着会让转写阶段拿错文件。
+        audio.unlink()
+
+    return Prepared(
+        playback=_artifact(
+            playback,
+            duration_seconds=playback_info.duration_seconds,
+            width=playback_info.width,
+            height=playback_info.height,
+            video_codec=playback_info.video_codec,
+            video_mode=video_mode,
+            audio_codec=playback_info.audio_codec,
+            audio_mode=audio_mode,
+            prepared_at=started,
+        ),
+        audio=_artifact(audio, sample_rate=SAMPLE_RATE, channels=1) if info.has_audio else None,
+        elapsed_seconds=elapsed,
+        silent=not info.has_audio,
+    )

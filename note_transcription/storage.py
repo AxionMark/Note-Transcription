@@ -43,13 +43,18 @@ def build_record(
     info: MediaInfo,
     stat: os.stat_result,
     project_root: Path,
-    created_at: str | None,
+    previous: dict | None = None,
 ) -> dict:
     now = now_stamp()
+    old_source = (previous or {}).get("source") or {}
+    # 源文件被换过，上一轮的转码产物就不能再算数。
+    unchanged = old_source.get("size_bytes") == stat.st_size and old_source.get(
+        "modified_at"
+    ) == _timestamp(stat.st_mtime)
     return {
         "schema_version": SCHEMA_VERSION,
         "id": project_root.name,
-        "created_at": created_at or now,
+        "created_at": (previous or {}).get("created_at") or now,
         "updated_at": now,
         "source": {
             "path": str(video_path),
@@ -62,10 +67,12 @@ def build_record(
             "width": info.width,
             "height": info.height,
             "video_codec": info.video_codec,
+            "pixel_format": info.pixel_format,
             "audio_codec": info.audio_codec,
             "has_audio": info.has_audio,
             "container": info.format_name,
         },
+        "artifacts": (previous or {}).get("artifacts", {}) if unchanged else {},
     }
 
 

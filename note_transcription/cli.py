@@ -10,6 +10,7 @@ from pathlib import Path
 from . import __version__
 from .probe import ProbeError, probe
 from .storage import Project, build_record, data_dir, open_project
+from .transcode import TranscodeError, artifacts_exist, prepare
 
 
 class UserError(Exception):
@@ -51,15 +52,16 @@ def cmd_import(args: argparse.Namespace) -> int:
     if existing is None and project.root.exists() and any(project.root.iterdir()):
         raise UserError(f"项目目录已存在但没有可读取的 source.json：{project.root}")
 
-    created_at = (existing or {}).get("created_at")
     stat = video_path.stat()
-    record = build_record(video_path, info, stat, project.root, created_at)
+    record = build_record(video_path, info, stat, project.root, existing)
     project.write_source(record)
 
     if project.read_source() != record:
         raise UserError(f"写入后读回的内容不一致：{project.source_file}")
 
     media = record["media"]
+    artifacts = record.get("artifacts") or {}
+    prepared = [entry["file"] for entry in (artifacts.get("playback"), artifacts.get("audio")) if entry]
     print(f"{'重新导入' if existing else '已导入'} {video_path.name}")
     print(f"  项目编号  {record['id']}")
     print(f"  时长      {format_duration(media['duration_seconds'])}")
@@ -68,11 +70,70 @@ def cmd_import(args: argparse.Namespace) -> int:
     else:
         print(f"  画面      无视频尺寸 ({media['video_codec']})")
     print(f"  声音      {media['audio_codec'] or '无'}")
+    print(f"  产物      {', '.join(prepared) if prepared else '尚未转码'}")
     print(f"  记录      {project.source_file}")
     print("  读回校验  一致")
     if not media["has_audio"]:
         print("  提示      该视频没有音频轨，后续转写会拿不到内容。")
     return 0
+
+
+def cmd_prepare(args: argparse.Namespace) -> int:
+    video_path = resolve_video_arg(args.video)
+    base_dir = data_dir(args.data_dir)
+    project = open_project(video_path, base_dir)
+    record = project.read_source()
+    if record is None:
+        raise UserError(f'这个视频还没导入。先运行：nt import "{video_path}"')
+
+    if not args.force and artifacts_exist(record, project.root):
+        print(f"素材已准备好，跳过。要重新生成加 --force")
+        print(f"  目录      {project.root}")
+        return 0
+
+    try:
+        info = probe(video_path)
+    except ProbeError as exc:
+        raise UserError(str(exc)) from exc
+
+    print(f"正在准备 {video_path.name} 的播放与转写素材…")
+    try:
+        prepared = prepare(video_path, project.root, info)
+    except TranscodeError as exc:
+        raise UserError(f"转码失败：{exc}") from exc
+
+    playback = prepared.playback
+    record = build_record(video_path, info, video_path.stat(), project.root, record)
+    record["artifacts"] = {"playback": playback, "audio": prepared.audio}
+    project.write_source(record)
+    if project.read_source() != record:
+        raise UserError(f"写入后读回的内容不一致：{project.source_file}")
+
+    print(f"已准备 {video_path.name}（{prepared.elapsed_seconds} 秒）")
+    print(
+        f"  播放      {playback['file']}  {format_size(playback['size_bytes'])}"
+        f"  视频 {playback['video_mode']} / 音频 {playback['audio_mode'] or '无'}"
+    )
+    if prepared.audio:
+        print(
+            f"  转写      {prepared.audio['file']}  {format_size(prepared.audio['size_bytes'])}"
+            f"  {prepared.audio['sample_rate']} Hz 单声道"
+        )
+    else:
+        print("  转写      无音频轨，没有生成 wav。")
+    print(f"  目录      {project.root}")
+    return 0
+
+
+def format_size(num_bytes: int) -> str:
+    if num_bytes < 1024:
+        return f"{num_bytes} B"
+    value = float(num_bytes)
+    for unit in ("KB", "MB", "GB", "TB"):
+        value /= 1024.0
+        if value < 1024:
+            return f"{value:.1f} {unit}"
+    return f"{value:.1f} PB"
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -91,6 +152,15 @@ def build_parser() -> argparse.ArgumentParser:
         help=f"数据目录，默认 {os.path.join('~', '.note-transcription')}（可用环境变量 NT_DATA_DIR 覆盖）",
     )
     imp.set_defaults(handler=cmd_import)
+
+    prep = sub.add_parser("prepare", help="转码出浏览器可播的 mp4 和转写用的 wav")
+    prep.add_argument("video", help="已导入的本地视频文件路径")
+    prep.add_argument(
+        "--data-dir",
+        help=f"数据目录，默认 {os.path.join('~', '.note-transcription')}（可用环境变量 NT_DATA_DIR 覆盖）",
+    )
+    prep.add_argument("--force", action="store_true", help="产物已存在时仍然重新转码")
+    prep.set_defaults(handler=cmd_prepare)
     return parser
 
 
