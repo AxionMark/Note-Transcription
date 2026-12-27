@@ -1,0 +1,96 @@
+"""数据落盘：用户数据目录、项目目录与 source.json。"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+from dataclasses import dataclass
+from datetime import datetime
+from pathlib import Path
+
+from .probe import MediaInfo
+
+SCHEMA_VERSION = 1
+DATA_DIR_ENV = "NT_DATA_DIR"
+SOURCE_FILE = "source.json"
+
+
+def data_dir(override: str | os.PathLike[str] | None = None) -> Path:
+    """数据目录固定在仓库之外，见决策记录第 7 节。"""
+    chosen = override or os.environ.get(DATA_DIR_ENV)
+    if chosen:
+        return Path(chosen).expanduser().resolve()
+    return Path.home() / ".note-transcription"
+
+
+def project_id(video_path: Path) -> str:
+    # Windows 路径大小写不敏感，统一 casefold 后同一文件才能得到同一个 id。
+    key = str(video_path).casefold().encode("utf-8")
+    return hashlib.sha1(key).hexdigest()[:12]
+
+
+def _timestamp(epoch: float) -> str:
+    return datetime.fromtimestamp(epoch).astimezone().isoformat(timespec="seconds")
+
+
+def now_stamp() -> str:
+    return datetime.now().astimezone().isoformat(timespec="seconds")
+
+
+def build_record(
+    video_path: Path,
+    info: MediaInfo,
+    stat: os.stat_result,
+    project_root: Path,
+    created_at: str | None,
+) -> dict:
+    now = now_stamp()
+    return {
+        "schema_version": SCHEMA_VERSION,
+        "id": project_root.name,
+        "created_at": created_at or now,
+        "updated_at": now,
+        "source": {
+            "path": str(video_path),
+            "file_name": video_path.name,
+            "size_bytes": stat.st_size,
+            "modified_at": _timestamp(stat.st_mtime),
+        },
+        "media": {
+            "duration_seconds": info.duration_seconds,
+            "width": info.width,
+            "height": info.height,
+            "video_codec": info.video_codec,
+            "audio_codec": info.audio_codec,
+            "has_audio": info.has_audio,
+            "container": info.format_name,
+        },
+    }
+
+
+@dataclass
+class Project:
+    root: Path
+
+    @property
+    def source_file(self) -> Path:
+        return self.root / SOURCE_FILE
+
+    def read_source(self) -> dict | None:
+        if not self.source_file.exists():
+            return None
+        return json.loads(self.source_file.read_text(encoding="utf-8"))
+
+    def write_source(self, record: dict) -> None:
+        self.root.mkdir(parents=True, exist_ok=True)
+        temp = self.source_file.with_name(SOURCE_FILE + ".tmp")
+        temp.write_text(
+            json.dumps(record, ensure_ascii=False, indent=2) + "\n",
+            encoding="utf-8",
+        )
+        os.replace(temp, self.source_file)
+
+
+def open_project(video_path: Path, base_dir: Path) -> Project:
+    return Project(base_dir / "videos" / project_id(video_path))

@@ -1,0 +1,16 @@
+[project]
+name = "note-transcription"
+version = "0.1.0"
+description = "帧记：把本地视频转成带时间戳、可溯源的 Markdown 笔记"
+requires-python = ">=3.10"
+dependencies = []
+
+[project.scripts]
+nt = "note_transcription.cli:main"
+
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools]
+packages = ["note_transcription"]
