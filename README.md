@@ -22,4 +22,4 @@
 
 ## 项目资料
 
-[产品范围、技术选型与里程碑](docs/决策记录.md) · [GitHub 仓库](https://github.com/AxionMark/Note-Transcription)
+[产品范围、技术选型与里程碑](docs/决策记录.md) · [接手前的现状交接](docs/交接文档.md) · [GitHub 仓库](https://github.com/AxionMark/Note-Transcription)
