@@ -9,7 +9,7 @@ import unicodedata
 from pathlib import Path
 
 from . import __version__
-from .config import describe_key, find_api_key, load_provider
+from .config import describe_key, describe_key_search, find_api_key, load_provider
 from .doctor import run as run_checks
 from .probe import ProbeError, probe
 from .storage import TRANSCRIPT_FILE, Project, build_record, data_dir, now_stamp, open_project
@@ -174,7 +174,12 @@ def cmd_transcribe(args: argparse.Namespace) -> int:
         api_key, key_source = find_api_key(provider, base_dir)
         if api_key is None:
             where = f"去 {provider.key_page} 建一个" if provider.key_page else "在你配置的转写服务里建一个"
-            raise UserError(f"没找到转写用的 API key。{where}，照 .env.example 填进 .env。")
+            data_env = base_dir / ".env"
+            raise UserError(
+                f"没找到转写用的 API key。{describe_key_search(provider, base_dir)}"
+                f"照 .env.example 复制成 .env，填进数据目录的 {data_env} 最稳，"
+                f"在任何目录运行都读得到；{where}。"
+            )
         def announce(plan: Plan) -> None:
             _print_plan(provider, plan)
             print(f"  API key   {describe_key(api_key)}  来源 {key_source}\n")

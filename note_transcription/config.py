@@ -53,18 +53,36 @@ def read_env_file(path: Path) -> dict[str, str]:
     return values
 
 
+def env_labels(base_dir: Path, cwd: Path | None = None) -> list[tuple[str, Path]]:
+    """配置文件的查找顺序，缺 key 时也要按这个顺序报给用户。"""
+    ordered: list[tuple[str, Path]] = []
+    for label, folder in (("当前目录", cwd or Path.cwd()), ("数据目录", base_dir)):
+        env_file = Path(folder) / ".env"
+        if env_file not in [seen for _, seen in ordered]:
+            ordered.append((label, env_file))
+    return ordered
+
+
+def describe_key_search(provider: Provider, base_dir: Path, cwd: Path | None = None) -> str:
+    """没找到 key 时说清查过哪些位置，否则用户会以为已经填好的 key 凭空消失了。"""
+    spots = "、".join(
+        f"{label} {path}（{'文件里没有这个变量' if path.is_file() else '文件不存在'}）"
+        for label, path in env_labels(base_dir, cwd)
+    )
+    return f"查过环境变量 {' 或 '.join(provider.key_names)}，以及 {spots}。"
+
+
 def setting(name: str, base_dir: Path, cwd: Path | None = None) -> tuple[str | None, str]:
     """返回配置值和它来自哪里，找不到时值为 None。环境变量优先。"""
     from_environ = os.environ.get(name)
     if from_environ:
         return from_environ, "环境变量"
 
-    for folder in (cwd or Path.cwd(), base_dir):
-        env_file = folder / ".env"
+    for label, env_file in env_labels(base_dir, cwd):
         if env_file.is_file():
             value = read_env_file(env_file).get(name)
             if value:
-                return value, str(env_file)
+                return value, f"{label} {env_file}"
     return None, ""
 
 

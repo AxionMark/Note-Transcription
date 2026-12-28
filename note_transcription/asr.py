@@ -13,6 +13,16 @@ from .config import Provider
 RETRY_STATUS = {408, 429, 500, 502, 503, 504}
 MAX_MESSAGE_CHARS = 220
 
+# SenseVoice 会把背景音和情绪写成 emoji 混进正文（实测 🎼 表示音乐、😊 表示开心）。
+# 这些不是台词，进了笔记和导出就是噪音，在清理阶段直接剥掉。
+DECORATION_RANGES = (
+    (0x1F000, 0x1FAFF),  # 表情与各类 pictograph：🎼 🎵 😀
+    (0x2600, 0x27BF),    # 杂项符号与装饰符：☀ ✨
+    (0x2B00, 0x2BFF),    # ⭐ 一类
+    (0xFE00, 0xFE0F),    # 变体选择符
+    (0x200D, 0x200D),    # 零宽连接符，拼合 emoji 用
+)
+
 
 class AsrError(Exception):
     """网络、鉴权或响应格式的问题，消息里不出现 key。"""
@@ -56,6 +66,12 @@ def build_multipart(model: str, audio: bytes, filename: str, content_type: str) 
     parts += audio
     parts += f"\r\n--{boundary}--\r\n".encode("utf-8")
     return bytes(parts), boundary
+
+
+def clean_text(text: str) -> str:
+    """剥掉服务商塞进正文的表情符号，再把多余空白压成一个空格。"""
+    kept = "".join(ch for ch in text if not any(lo <= ord(ch) <= hi for lo, hi in DECORATION_RANGES))
+    return " ".join(kept.split())
 
 
 def _post(url: str, api_key: str, body: bytes, boundary: str, timeout: float) -> dict:
@@ -118,4 +134,4 @@ def transcribe(
     text = payload["text"]
     if not isinstance(text, str):
         raise AsrError(f"响应里的 text 不是字符串，而是 {type(text).__name__}")
-    return " ".join(text.split())
+    return clean_text(text)

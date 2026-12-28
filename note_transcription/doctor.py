@@ -9,7 +9,7 @@ import sys
 from dataclasses import dataclass
 from pathlib import Path
 
-from .config import Provider, describe_key, find_api_key, load_provider
+from .config import Provider, describe_key, describe_key_search, find_api_key, load_provider
 from .transcode import encoder_available, list_encoders
 from .transcribe import chunk_format
 
@@ -142,7 +142,8 @@ def _check_key(base_dir: Path, provider: Provider) -> Check:
             "转写 API key",
             False,
             "没找到",
-            f"{where}，照 .env.example 复制成 .env 填进去。只影响转写。",
+            f"{describe_key_search(provider, base_dir)}{where}，照 .env.example 复制成 .env "
+            f"填进 {base_dir / '.env'}，这个位置在任何目录运行都读得到。只影响转写。",
             blocks_transcribe=True,
         )
     return Check("转写 API key", True, f"{describe_key(value)}  来源 {source}")

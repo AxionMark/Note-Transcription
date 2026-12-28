@@ -41,6 +41,7 @@ class FakeAsr:
     def __init__(self) -> None:
         self.requests: list[dict] = []
         self.fail_from: int | None = None
+        self.reply: str | None = None
         self.active = 0
         self.peak = 0
         self.lock = threading.Lock()
@@ -97,7 +98,7 @@ class Handler(BaseHTTPRequestHandler):
             if FAKE.fail_from is not None and index >= FAKE.fail_from:
                 self._respond(503, {"message": "模拟限流故障"})
                 return
-            self._respond(200, {"text": f"第{index}段 转写结果"})
+            self._respond(200, {"text": FAKE.reply or f"第{index}段 转写结果"})
         finally:
             FAKE.leave()
 
@@ -440,6 +441,59 @@ class TranscribeTest(unittest.TestCase):
         self.assertIn("没找到转写用的 API key", text)
         self.assertEqual(spy.call_count, 0, "缺 key 时不该先跑一遍静音扫描")
         self.assertEqual(FAKE.requests, [])
+
+    def test_service_emoji_never_reaches_transcript(self):
+        video = self.material(loud=6, quiet=2, rounds=1)
+        FAKE.reply = "小壁虎  🎼太可爱了😊  是吧"
+        code, text = self.cli("transcribe", str(video), "--force")
+        self.assertEqual(code, 0, text)
+        segment = json.loads(
+            (open_project(video, self.tmp).root / "transcript.json").read_text(encoding="utf-8")
+        )["segments"][0]
+        self.assertEqual(segment["text"], "小壁虎 太可爱了 是吧")
+        self.assertNotIn("🎼", text)
+        self.assertNotIn("😊", text)
+
+    def test_chunk_of_only_emoji_counts_as_empty(self):
+        video = self.material(loud=6, quiet=2, rounds=1)
+        FAKE.reply = "🎼😊"
+        code, text = self.cli("transcribe", str(video), "--force")
+        self.assertEqual(code, 0, text)
+        self.assertIn("空白 1", text)
+        segment = json.loads(
+            (open_project(video, self.tmp).root / "transcript.json").read_text(encoding="utf-8")
+        )["segments"][0]
+        self.assertEqual(segment["text"], "")
+
+    def test_missing_key_lists_every_config_location_checked(self):
+        video = self.material(loud=6, quiet=2, rounds=1)
+        import os
+
+        for name in DEFAULT_PROVIDER.key_names:
+            os.environ.pop(name, None)
+        code, text = self.cli("transcribe", str(video))
+        self.assertEqual(code, 2)
+        self.assertIn("没找到转写用的 API key", text)
+        # 报出查过的位置，用户才知道该把 key 放进哪一个
+        self.assertIn(str(self.tmp / "空目录" / ".env"), text)
+        self.assertIn(str(self.tmp / ".env"), text)
+        self.assertIn("文件不存在", text)
+        self.assertEqual(FAKE.requests, [])
+
+    def test_key_in_data_dir_works_from_any_directory(self):
+        video = self.material(loud=6, quiet=2, rounds=1)
+        import os
+
+        for name in DEFAULT_PROVIDER.key_names:
+            os.environ.pop(name, None)
+        (self.tmp / ".env").write_text(f"NT_ASR_API_KEY={TEST_KEY}\n", encoding="utf-8")
+        # Path.cwd 已被打补丁成一个空目录，此时只有数据目录的 .env 能生效
+        code, text = self.cli("transcribe", str(video))
+        self.assertEqual(code, 0, text)
+        self.assertIn("数据目录", text)
+        self.assertIn(str(self.tmp / ".env"), text)
+        self.assertGreater(len(FAKE.requests), 0)
+        self.assertNotIn(TEST_KEY, text)
 
 
 if __name__ == "__main__":
