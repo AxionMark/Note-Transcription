@@ -346,6 +346,23 @@ video {
   outline-offset: 1px;
 }
 
+.find button {
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  padding: 5px 9px;
+  background: #fff;
+  color: inherit;
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.find button:hover {
+  border-color: var(--link);
+  color: var(--link);
+}
+
 #hits {
   color: var(--muted);
   font-size: 12px;

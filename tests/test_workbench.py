@@ -233,6 +233,7 @@ class SearchTest(WorkbenchTest):
     def test_page_offers_the_search_box_and_says_the_precision(self):
         page = self.text(f"/p/{PROJECT}")
         self.assertIn('id="query"', page)
+        self.assertIn('id="follow"', page)
         self.assertIn('id="hits"', page)
         self.assertIn("跳转对齐到片段起点", page)
 

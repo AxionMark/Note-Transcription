@@ -18,6 +18,8 @@ const lines = document.getElementById("lines");
 const query = document.getElementById("query");
 const hits = document.getElementById("hits");
 const historyQuery = document.getElementById("history-query");
+const followButton = document.getElementById("follow");
+let following = true;
 let units = []; // 原文面板成行的单位：有句级时间就用句子，否则退回片段
 let bySentence = false;
 let rows = {}; // "s7" / "seg3" -> 单位，笔记里的时间标记按这个找落点
@@ -34,6 +36,7 @@ if (id) {
 }
 if (query) query.addEventListener("input", () => render(query.value));
 if (historyQuery) historyQuery.addEventListener("input", () => filterHistory(historyQuery.value));
+if (followButton) followButton.addEventListener("click", toggleFollow);
 document.querySelectorAll("a.stamp").forEach((stamp) => {
   stamp.addEventListener("click", (event) => {
     event.preventDefault();
@@ -121,7 +124,14 @@ function follow(at) {
   });
   if (!active) return;
   active.classList.add("on");
-  if (source && source.open) active.scrollIntoView({ block: "nearest" });
+  if (following && source && source.open) active.scrollIntoView({ block: "nearest" });
+}
+
+function toggleFollow() {
+  following = !following;
+  followButton.setAttribute("aria-pressed", String(following));
+  followButton.textContent = t(following ? "js.follow_on" : "js.follow_off");
+  if (following && clip) follow(clip.currentTime);
 }
 
 // 从页面触发真实流水线，轮询阶段进度

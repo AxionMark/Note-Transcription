@@ -54,6 +54,7 @@ COPY: dict[str, tuple[str, str]] = {
     "tools.save": ("保存", "Save"),
     "tools.export": ("下载 Markdown", "Download Markdown"),
     "tools.copy": ("复制 Markdown", "Copy Markdown"),
+    "tools.follow": ("跟随播放", "Follow playback"),
     "tools.focus": ("专注模式", "Focus mode"),
     "tools.edit_tip": (
         '保存只改 note.md，第一次保存会把原文留成 <code>{backup}</code>。时间标记写成 '
@@ -465,6 +466,8 @@ COPY: dict[str, tuple[str, str]] = {
     "js.no_response": ("本地服务没响应。", "The local server did not answer."),
     "js.copy_done": ("已复制 Markdown", "Markdown copied"),
     "js.copy_failed": ("复制失败，请使用下载 Markdown", "Copy failed. Use Download Markdown instead."),
+    "js.follow_on": ("关闭跟随", "Stop following"),
+    "js.follow_off": ("跟随播放", "Follow playback"),
     "js.edit_close": ("关闭编辑", "Close editing"),
     "js.edit_open": ("编辑笔记", "Edit note"),
     "js.focus_on": ("退出专注", "Exit focus"),

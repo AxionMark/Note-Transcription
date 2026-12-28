@@ -518,7 +518,7 @@ def page_html(project: Project, lang: str = i18n.DEFAULT) -> str:
         f'{head}<main class="split"><section class="player">{video}'
         f'<details id="source"><summary>{_copy("project.source", lang)}</summary>'
         f'<div class="find"><input id="query" type="search" placeholder="{_copy("project.find", lang)}" autocomplete="off">'
-        f'<span id="hits"></span></div>'
+        f'<span id="hits"></span><button id="follow" type="button" aria-pressed="true">{_copy("tools.follow", lang)}</button></div>'
         f'<p class="hint">{precision}</p>'
         '<ol id="lines"></ol>'
         "</details>"
