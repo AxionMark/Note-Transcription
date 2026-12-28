@@ -9,12 +9,9 @@ import urllib.request
 
 from .asr import RETRY_STATUS, error_detail
 from .config import LlmProvider
+from .i18n import DEFAULT, t
 
 ANTHROPIC_VERSION = "2023-06-01"
-EMPTY_REPLY = (
-    "模型返回了空内容。多半是 NT_LLM_MODEL 指向的模型不接受这个请求，"
-    "或者 max_tokens 太小，换一个模型再试。"
-)
 
 
 class LlmError(Exception):
@@ -87,7 +84,9 @@ def _headers(provider: LlmProvider, api_key: str) -> dict[str, str]:
     }
 
 
-def _post(provider: LlmProvider, url: str, api_key: str, body: bytes, timeout: float) -> dict:
+def _post(
+    provider: LlmProvider, url: str, api_key: str, body: bytes, timeout: float, lang: str = DEFAULT
+) -> dict:
     request = urllib.request.Request(
         url,
         data=body,
@@ -100,43 +99,43 @@ def _post(provider: LlmProvider, url: str, api_key: str, body: bytes, timeout: f
     except urllib.error.HTTPError as exc:
         detail = error_detail(exc.read())
         if exc.code in RETRY_STATUS:
-            raise LlmRetry(f"接口返回 {exc.code}：{detail}") from exc
-        raise LlmError(f"接口返回 {exc.code}：{detail}") from exc
+            raise LlmRetry(t("net.status", lang, code=exc.code, detail=detail)) from exc
+        raise LlmError(t("net.status", lang, code=exc.code, detail=detail)) from exc
     except UnicodeEncodeError as exc:
-        raise LlmError(f"API key 里有 HTTP 头装不下的字符：{exc}") from exc
+        raise LlmError(t("net.header", lang, exc=exc)) from exc
     except (urllib.error.URLError, TimeoutError, OSError, ValueError) as exc:
-        raise LlmRetry(f"请求没跑通：{exc}") from exc
+        raise LlmRetry(t("net.failed", lang, exc=exc)) from exc
 
 
-def _extract_anthropic(payload: dict) -> str:
+def _extract_anthropic(payload: dict, lang: str = DEFAULT) -> str:
     blocks = payload.get("content")
     if not isinstance(blocks, list) or not blocks:
-        fields = ", ".join(sorted(payload)) if payload else "无"
-        raise LlmError(f"响应里没有 content，这个服务商可能不兼容（收到字段：{fields}）")
+        fields = ", ".join(sorted(payload)) if payload else t("pl.none", lang)
+        raise LlmError(t("llm.no_content", lang, fields=fields))
     content = "".join(
         block["text"]
         for block in blocks
         if isinstance(block, dict) and block.get("type") == "text" and isinstance(block.get("text"), str)
     )
     if not content.strip():
-        raise LlmError(EMPTY_REPLY)
+        raise LlmError(t("llm.empty_reply", lang))
     return content
 
 
-def _extract(payload: dict, api: str) -> str:
+def _extract(payload: dict, api: str, lang: str = DEFAULT) -> str:
     if not isinstance(payload, dict):
-        raise LlmError(f"响应不是一个 JSON 对象，而是 {type(payload).__name__}")
+        raise LlmError(t("llm.not_object", lang, type=type(payload).__name__))
     if api == "anthropic":
-        return _extract_anthropic(payload)
+        return _extract_anthropic(payload, lang)
     choices = payload.get("choices")
     if not isinstance(choices, list) or not choices or not isinstance(choices[0], dict):
-        fields = ", ".join(sorted(payload)) if isinstance(payload, dict) else "无"
-        raise LlmError(f"响应里没有 choices，这个服务商可能不兼容（收到字段：{fields}）")
+        fields = ", ".join(sorted(payload)) if isinstance(payload, dict) else t("pl.none", lang)
+        raise LlmError(t("llm.no_choices", lang, fields=fields))
     content = (choices[0].get("message") or {}).get("content")
     if content is None or not isinstance(content, str):
-        raise LlmError(f"choices[0].message.content 不是字符串，而是 {type(content).__name__}")
+        raise LlmError(t("llm.content_type", lang, type=type(content).__name__))
     if not content.strip():
-        raise LlmError(EMPTY_REPLY)
+        raise LlmError(t("llm.empty_reply", lang))
     return content
 
 
@@ -149,25 +148,26 @@ def chat(
     attempts: int = 3,
     backoff: float = 2.0,
     sleep=time.sleep,
+    lang: str = DEFAULT,
 ) -> str:
     """把消息交给服务商，返回模型写的 Markdown 原文。"""
     if provider.api not in ("openai", "anthropic"):
-        raise LlmError(f"不认识的语言模型接口类型：{provider.api}")
+        raise LlmError(t("llm.bad_api", lang, api=provider.api))
     if not provider.base_url.startswith(("http://", "https://")):
-        raise LlmError(f"接口地址不合法：{provider.base_url}")
+        raise LlmError(t("net.url", lang, url=provider.base_url))
     if not api_key:
-        names = " 或 ".join(provider.key_names)
-        raise LlmError(f"没有语言模型 API key，填进 .env 的 {names}。")
+        names = t("cfg.name.or", lang).join(provider.key_names)
+        raise LlmError(t("llm.no_key", lang, names=names))
 
     url = endpoint(provider)
     body = build_request(provider, messages, temperature)
     payload: dict = {}
     for attempt in range(1, attempts + 1):
         try:
-            payload = _post(provider, url, api_key, body, timeout)
+            payload = _post(provider, url, api_key, body, timeout, lang)
             break
         except LlmRetry as exc:
             if attempt == attempts:
-                raise LlmError(f"重试 {attempts} 次仍失败：{exc}") from exc
+                raise LlmError(t("net.retry", lang, attempts=attempts, exc=exc)) from exc
             sleep(backoff * attempt)
-    return _extract(payload, provider.api)
+    return _extract(payload, provider.api, lang)

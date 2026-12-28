@@ -10,6 +10,7 @@ import time
 from dataclasses import dataclass
 from pathlib import Path
 
+from .i18n import DEFAULT, t
 from .probe import MediaInfo, ProbeError, probe
 from .storage import now_stamp
 
@@ -55,10 +56,10 @@ def encoder_available(encoders: str, name: str) -> bool:
     return re.search(rf"^\s*\S{{6}}\s+{re.escape(name)}\b", encoders, re.M) is not None
 
 
-def _run_ffmpeg(args: list[str]) -> None:
+def _run_ffmpeg(args: list[str], lang: str = DEFAULT) -> None:
     exe = shutil.which("ffmpeg")
     if exe is None:
-        raise TranscodeError("找不到 ffmpeg。请先安装 ffmpeg，并确认它在 PATH 里。")
+        raise TranscodeError(t("tc.no_ffmpeg", lang))
     command = [exe, "-hide_banner", "-nostdin", "-loglevel", "error", "-y", *args]
     result = subprocess.run(
         command,
@@ -68,17 +69,17 @@ def _run_ffmpeg(args: list[str]) -> None:
         check=False,
     )
     if result.returncode != 0:
-        detail = (result.stderr or "").strip() or f"ffmpeg 退出码 {result.returncode}"
+        detail = (result.stderr or "").strip() or t("tc.exit", lang, code=result.returncode)
         raise TranscodeError(detail)
 
 
-def _probe_output(part: Path, name: str, require_video: bool = True) -> MediaInfo:
+def _probe_output(part: Path, name: str, require_video: bool = True, lang: str = DEFAULT) -> MediaInfo:
     if not part.exists() or part.stat().st_size == 0:
-        raise TranscodeError(f"ffmpeg 没有产出可用的 {name}。")
+        raise TranscodeError(t("tc.no_output", lang, name=name))
     try:
-        return probe(part, require_video=require_video)
+        return probe(part, require_video=require_video, lang=lang)
     except ProbeError as exc:
-        raise TranscodeError(f"{name} 生成后读不回：{exc}") from exc
+        raise TranscodeError(t("tc.reread", lang, name=name, exc=exc)) from exc
 
 
 def _discard(parts: list[Path]) -> None:
@@ -105,7 +106,7 @@ def _video_copy_supported(info: MediaInfo) -> bool:
     return info.video_codec == "h264" and info.pixel_format in COPY_SAFE_PIXEL_FORMATS
 
 
-def prepare(video_path: Path, project_root: Path, info: MediaInfo) -> Prepared:
+def prepare(video_path: Path, project_root: Path, info: MediaInfo, lang: str = DEFAULT) -> Prepared:
     """源文件已是 H.264/yuv420p 时直接复制视频流，避免整片重编码。"""
     playback = project_root / PLAYBACK_FILE
     audio = project_root / AUDIO_FILE
@@ -141,21 +142,25 @@ def prepare(video_path: Path, project_root: Path, info: MediaInfo) -> Prepared:
     clock = time.monotonic()
     parts = [part_playback] + ([part_audio] if info.has_audio else [])
     try:
-        _run_ffmpeg(args)
-        playback_info = _probe_output(part_playback, playback.name)
+        _run_ffmpeg(args, lang)
+        playback_info = _probe_output(part_playback, playback.name, lang=lang)
         if playback_info.video_codec != "h264":
-            raise TranscodeError(f"{playback.name} 的视频编码是 {playback_info.video_codec}，浏览器播不了。")
+            raise TranscodeError(
+                t("tc.bad_video_codec", lang, name=playback.name, codec=playback_info.video_codec)
+            )
         if info.has_audio and playback_info.audio_codec != "aac":
-            raise TranscodeError(f"{playback.name} 的音频编码是 {playback_info.audio_codec}，不是 aac。")
+            raise TranscodeError(
+                t("tc.bad_audio_codec", lang, name=playback.name, codec=playback_info.audio_codec)
+            )
         if info.has_audio:
-            _probe_output(part_audio, audio.name, require_video=False)
+            _probe_output(part_audio, audio.name, require_video=False, lang=lang)
         os.replace(part_playback, playback)
         if info.has_audio:
             os.replace(part_audio, audio)
     except (TranscodeError, ProbeError, OSError, KeyboardInterrupt) as exc:
         _discard(parts)
         if isinstance(exc, KeyboardInterrupt):
-            raise TranscodeError("转码被中断，半成品已删除。") from exc
+            raise TranscodeError(t("tc.interrupted", lang)) from exc
         raise
     elapsed = round(time.monotonic() - clock, 1)
     if not info.has_audio and audio.exists():

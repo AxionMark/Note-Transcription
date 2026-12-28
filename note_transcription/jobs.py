@@ -9,6 +9,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from . import pipeline
+from .i18n import DEFAULT, t
 from .storage import project_id
 
 STEPS = ("import", "prepare", "transcribe", "note")
@@ -26,16 +27,19 @@ class Job:
     id: str
     project_id: str
     steps: tuple[str, ...] | str
-    stage: str = "排队中"
+    stage: str = ""
     lines: list[str] = field(default_factory=list)
     status: str = "running"
     started_at: float = field(default_factory=time.time)
     finished_at: float | None = None
     exit_code: int | None = None
+    lang: str = DEFAULT
 
     def __post_init__(self) -> None:
         if isinstance(self.steps, str):
             self.steps = (self.steps,)
+        # 语言在任务建立时就定下：进度面板中途换界面语言不该把一半中文一半英文拼在一起。
+        self.stage = self.stage or t("job.queued", self.lang)
 
     @property
     def step(self) -> str:
@@ -68,7 +72,7 @@ class Job:
             if not line or (self.lines and self.lines[-1] == line):
                 continue
             self.lines.append(line)
-            self.stage = "运行中"
+            self.stage = t("job.running", self.lang)
 
 
 class Registry:
@@ -77,20 +81,20 @@ class Registry:
         self._gate = threading.Lock()
         self._jobs: dict[str, Job] = {}
 
-    def start(self, video_path, base_dir, steps, force: bool = False) -> Job:
+    def start(self, video_path, base_dir, steps, force: bool = False, lang: str = DEFAULT) -> Job:
         steps = (steps,) if isinstance(steps, str) else tuple(steps)
         unknown = [step for step in steps if step not in STEPS]
         if unknown:
-            raise JobError(f"不认识的步骤 {unknown[0]}，可选：{'、'.join(STEPS)}")
+            raise JobError(t("job.unknown_step", lang, step=unknown[0], steps=t("list.sep", lang).join(STEPS)))
         video = Path(video_path)
-        job = Job(uuid.uuid4().hex[:8], project_id(video), steps)
+        job = Job(uuid.uuid4().hex[:8], project_id(video), steps, lang=lang)
         with self._lock:
             busy = next(
                 (j for j in self._jobs.values() if j.status == "running" and j.project_id == job.project_id),
                 None,
             )
             if busy:
-                raise JobError(f"这个项目已经有一个 {busy.step} 在跑，等它结束再试。")
+                raise JobError(t("job.busy", lang, step=busy.step))
             self._jobs[job.id] = job
         thread = threading.Thread(target=self._run, args=(job, video, base_dir, force), daemon=True)
         thread.start()
@@ -100,16 +104,18 @@ class Registry:
         with self._gate:
             try:
                 for step in job.steps:
-                    pipeline.run(step, video, base_dir, job.report, force=force and step in FORCEABLE)
+                    pipeline.run(
+                        step, video, base_dir, job.report, force=force and step in FORCEABLE, lang=job.lang
+                    )
                 job.exit_code = 0
-                job.stage = "完成"
+                job.stage = t("job.done", job.lang)
             except pipeline.UserError as exc:
-                job.report(f"错误：{exc}")
+                job.report(t("job.error_prefix", job.lang, text=exc))
                 job.exit_code = 2
-                job.stage = "失败"
+                job.stage = t("job.failed", job.lang)
             except Exception as exc:  # 后台线程里抛出去就没人接住了
-                job.lines.append(f"未预期的错误：{exc}")
-                job.stage = "失败"
+                job.lines.append(t("job.unexpected", job.lang, exc=exc))
+                job.stage = t("job.failed", job.lang)
             finally:
                 job.finished_at = time.time()
                 job.status = "done" if job.exit_code == 0 else "failed"

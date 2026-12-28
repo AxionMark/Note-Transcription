@@ -16,7 +16,7 @@ from html import escape
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-from . import jobs
+from . import i18n, jobs
 from .note import NOTE_FILE, format_clock
 from .storage import TRANSCRIPT_FILE, UPLOAD_SUBDIR, VIDEO_SUBDIR, Project, list_projects, project_id
 
@@ -32,11 +32,7 @@ UPLOAD_SUFFIXES = {
     ".mp3", ".m4a", ".aac", ".wav", ".flac", ".ogg",
 }
 UNSAFE = re.compile(r"[^\w.\-]+")
-PRECISION_TEXT = "跳转对齐到片段起点，一段大约 25 秒，不是逐字时间。"
-SENTENCE_PRECISION = (
-    "跳转对齐到句子起点，时间由本地按字数和静音点推算，一段里能落到具体某一句；"
-    "没有句级结果时自动回到片段起点。"
-)
+ATTRS = {"zh": "zh-CN", "en": "en"}
 MAX_NOTE = 200_000
 BACKUP_FILE = "note.orig.md"
 
@@ -62,6 +58,14 @@ def safe_file_name(raw) -> str:
     return (UNSAFE.sub("_", tail).strip("._") or "上传的视频")[:80]
 
 
+def cookie_value(headers, name: str) -> str | None:
+    for chunk in (headers.get("Cookie") or "").split(";"):
+        key, _, value = chunk.strip().partition("=")
+        if key == name:
+            return value
+    return None
+
+
 def serve(base_dir: Path, port: int, host: str = "127.0.0.1") -> ThreadingHTTPServer:
     """建好服务但不自己跑：命令行直接 serve_forever，测试另起线程。"""
     return ThreadingHTTPServer((host, port), make_handler(base_dir))
@@ -83,34 +87,49 @@ REGISTRY = jobs.Registry()
 class WorkbenchHandler(BaseHTTPRequestHandler):
     root_dir: Path
     protocol_version = "HTTP/1.1"
+    lang = i18n.DEFAULT
 
     def log_message(self, *args) -> None:
         pass
 
+    def _copy(self, key: str, **fmt) -> str:
+        return i18n.t(key, self.lang, **fmt)
+
+    def _redirect(self, location: str, extra: dict | None = None) -> None:
+        self.send_response(303)
+        self.send_header("Location", location)
+        for key, value in (extra or {}).items():
+            self.send_header(key, value)
+        self.send_header("Content-Length", "0")
+        self.end_headers()
+
     def do_POST(self) -> None:  # noqa: N802 - 方法名由 BaseHTTPRequestHandler 规定
         """两个写操作：收一个视频文件，或对已导入的项目启动一条本地流水线。"""
+        self.lang = i18n.from_request(
+            cookie_value(self.headers, i18n.COOKIE), self.headers.get("Accept-Language")
+        )
         parts = [urllib.parse.unquote(p) for p in urllib.parse.urlparse(self.path).path.strip("/").split("/")]
         if parts == ["upload"]:
             return self._upload()
         if len(parts) != 2:
-            return self._text(404, "没有这个地址。")
+            return self._text(404, self._copy("err.route"))
         if parts[0] == "save":
             return self._save(parts[1])
         if parts[0] != "run":
-            return self._text(404, "没有这个地址。")
+            return self._text(404, self._copy("err.route"))
         payload = self._body(jobs.MAX_BODY)
         if payload is None:
             return
         project = self._project(parts[1])
         if project is None:
-            return self._text(404, "没有这个项目编号。")
+            return self._text(404, self._copy("err.project"))
         record = project.read_source() or {}
         video = (record.get("source") or {}).get("path")
         if not video:
-            return self._text(409, "source.json 里没有源文件路径，重新导入一次。")
+            return self._text(409, self._copy("err.no_source_path"))
         step = str(payload.get("step", ""))
         try:
-            job = REGISTRY.start(video, self.root_dir, step, bool(payload.get("force")))
+            job = REGISTRY.start(video, self.root_dir, step, bool(payload.get("force")), self.lang)
         except jobs.JobError as exc:
             return self._text(409, str(exc))
         self._json({"job": job.id, "step": step})
@@ -120,17 +139,19 @@ class WorkbenchHandler(BaseHTTPRequestHandler):
         name = safe_file_name(self.headers.get("X-File-Name"))
         suffix = Path(name).suffix.lower()
         if suffix not in UPLOAD_SUFFIXES:
-            return self._text(415, f"{suffix or '没有扩展名'} 不是能处理的媒体，支持 mp4、mov、mkv、webm、mp3、wav 这些。")
+            return self._text(
+                415, self._copy("err.suffix", suffix=suffix or self._copy("err.no_ext"))
+            )
         try:
             length = int(self.headers.get("Content-Length") or "")
         except ValueError:
             length = 0
         if length <= 0:
             self.close_connection = True
-            return self._text(411, "浏览器没给出文件大小，换 Chrome 或 Edge 再传一次。")
+            return self._text(411, self._copy("err.no_length"))
         if length > MAX_UPLOAD:
             self.close_connection = True
-            return self._text(413, f"文件超过 {MAX_UPLOAD // 1024 // 1024} MB 上限，先剪短一些再传。")
+            return self._text(413, self._copy("err.too_large", mb=MAX_UPLOAD // 1024 // 1024))
         try:
             target = self._receive(name, suffix, length)
         except UploadAborted as exc:
@@ -138,7 +159,7 @@ class WorkbenchHandler(BaseHTTPRequestHandler):
             return self._text(exc.status, str(exc))
         pid = project_id(target)
         try:
-            job = REGISTRY.start(target, self.root_dir, ("import", "prepare"))
+            job = REGISTRY.start(target, self.root_dir, ("import", "prepare"), lang=self.lang)
         except jobs.JobError as exc:
             return self._text(409, str(exc))
         self._json({"job": job.id, "project": pid, "name": name})
@@ -154,7 +175,9 @@ class WorkbenchHandler(BaseHTTPRequestHandler):
                 while received < length:
                     block = self.rfile.read(min(UPLOAD_CHUNK, length - received))
                     if not block:
-                        raise UploadAborted(400, f"连接断了，只收到 {received} / {length} 字节，重新传一次。")
+                        raise UploadAborted(
+                            400, self._copy("err.cut", got=received, total=length)
+                        )
                     digest.update(block)
                     handle.write(block)
                     received += len(block)
@@ -164,7 +187,7 @@ class WorkbenchHandler(BaseHTTPRequestHandler):
                 os.replace(scratch, final)
             return final
         except OSError as exc:
-            raise UploadAborted(500, f"写到磁盘失败：{exc}") from exc
+            raise UploadAborted(500, self._copy("err.disk", exc=exc)) from exc
         finally:
             scratch.unlink(missing_ok=True)
 
@@ -177,16 +200,16 @@ class WorkbenchHandler(BaseHTTPRequestHandler):
         if length > limit:
             # 请求体没读完就回包，这条连接不能再留着复用
             self.close_connection = True
-            self._text(413, f"笔记太长了（上限 {limit // 1024} KB），先切成几段再存。")
+            self._text(413, self._copy("err.body_too_long", kb=limit // 1024))
             return None
         raw = self.rfile.read(length) if length else b"{}"
         try:
             parsed = json.loads(raw.decode("utf-8") or "{}")
         except (UnicodeDecodeError, json.JSONDecodeError):
-            self._text(400, "请求体不是 JSON。")
+            self._text(400, self._copy("err.not_json"))
             return None
         if not isinstance(parsed, dict):
-            self._text(400, "请求体要是一个对象。")
+            self._text(400, self._copy("err.not_object"))
             return None
         return parsed
 
@@ -194,15 +217,15 @@ class WorkbenchHandler(BaseHTTPRequestHandler):
         """只写 note.md 这一个文件，路径由 12 位项目号算出来。"""
         project = self._project(pid)
         if project is None:
-            return self._text(404, "没有这个项目编号。")
+            return self._text(404, self._copy("err.project"))
         payload = self._body(MAX_NOTE)
         if payload is None:
             return
         text = payload.get("text")
         if not isinstance(text, str):
-            return self._text(400, "text 要是一段文本。")
+            return self._text(400, self._copy("err.text_type"))
         if len(text.encode("utf-8")) > MAX_NOTE:
-            return self._text(413, f"笔记太长了（上限 {MAX_NOTE // 1024} KB）。")
+            return self._text(413, self._copy("err.note_too_long", kb=MAX_NOTE // 1024))
         current = read_note(project)
         # 第一次保存前留一份机器生成的原文：笔记是花 key 的额度生成的，误清空了还能从目录里翻回来
         if current and not (project.root / BACKUP_FILE).is_file():
@@ -210,7 +233,7 @@ class WorkbenchHandler(BaseHTTPRequestHandler):
         project.write_text(NOTE_FILE, text)
         read_back = read_note(project)
         if read_back != text:
-            return self._text(500, "写完读回来的内容不一致，笔记没存住。")
+            return self._text(500, self._copy("err.save_mismatch"))
         self._json(
             {
                 "saved": len(text),
@@ -223,7 +246,7 @@ class WorkbenchHandler(BaseHTTPRequestHandler):
         project = self._project(pid)
         text = read_note(project) if project else ""
         if not text:
-            return self._text(404, "还没有 note.md。先运行 nt note，或在页面上点「生成笔记」。")
+            return self._text(404, self._copy("err.no_note_export"))
         name = download_name(project)
         body = text.encode("utf-8")
         self.send_response(200)
@@ -236,33 +259,56 @@ class WorkbenchHandler(BaseHTTPRequestHandler):
 
     def do_GET(self) -> None:  # noqa: N802 - 方法名由 BaseHTTPRequestHandler 规定
         path = urllib.parse.urlparse(self.path).path
+        self.lang = i18n.from_request(
+            cookie_value(self.headers, i18n.COOKIE), self.headers.get("Accept-Language")
+        )
         try:
             if path == "/":
-                return self._page(index_html(self.root_dir))
+                return self._page(index_html(self.root_dir, self.lang))
+            if path.startswith("/lang/"):
+                return self._set_lang(path[len("/lang/") :])
             if path.startswith("/static/"):
                 return self._static(path[len("/static/") :])
             parts = [urllib.parse.unquote(part) for part in path.strip("/").split("/")]
             if parts[0] in {"p", "api"} and len(parts) == 2:
                 project = self._project(parts[1])
                 if project is None:
-                    return self._text(404, "没有这个项目编号。")
+                    return self._text(404, self._copy("err.project"))
                 if parts[0] == "api":
-                    return self._json(api_payload(project))
-                return self._page(page_html(project))
+                    return self._json(api_payload(project, self.lang))
+                return self._page(page_html(project, self.lang))
             if parts[0] == "job" and len(parts) == 2:
                 job = REGISTRY.get(parts[1])
                 if job is None:
-                    return self._text(404, "没有这个任务，可能已经结束了。")
+                    return self._text(404, self._copy("err.no_job"))
                 return self._json(job.snapshot())
             if parts[0] == "export" and len(parts) == 2:
                 return self._export(parts[1])
             if parts[0] == "media" and len(parts) == 3:
                 return self._media(parts[1], parts[2])
-            return self._text(404, "没有这个地址。")
+            return self._text(404, self._copy("err.route"))
         except BrokenPipeError:  # 浏览器提前断开，正常现象
             pass
         except OSError as exc:
-            self._text(500, f"读取失败：{exc}")
+            self._text(500, self._copy("err.read_fail", exc=exc))
+
+    def _set_lang(self, raw: str) -> None:
+        """语言选择记在 cookie 里，刷新和换页都跟着走。"""
+        lang = i18n.resolve(urllib.parse.unquote(raw))
+        self._redirect(
+            self._origin_page(),
+            {"Set-Cookie": f"{i18n.COOKIE}={lang}; Path=/; Max-Age=31536000; SameSite=Lax"},
+        )
+
+    def _origin_page(self) -> str:
+        """切完语言回到原来那一页。Referer 只借路径，且必须是本站自己有的两种页面。"""
+        back = urllib.parse.urlparse(self.headers.get("Referer") or "").path
+        parts = [urllib.parse.unquote(part) for part in back.split("/")]
+        if parts == ["", ""]:
+            return "/"
+        if len(parts) == 3 and parts[1] == "p" and PROJECT_ID.match(parts[2]):
+            return f"/p/{parts[2]}"
+        return "/"
 
     def _project(self, pid: str) -> Project | None:
         if not PROJECT_ID.match(pid):
@@ -272,7 +318,7 @@ class WorkbenchHandler(BaseHTTPRequestHandler):
 
     def _static(self, name: str) -> None:
         if name not in STATIC:
-            return self._text(404, "没有这个静态文件。")
+            return self._text(404, self._copy("err.static"))
         body = (WEB_DIR / name).read_bytes()
         self._send(200, STATIC[name], body, extra={"Cache-Control": "no-store"})
 
@@ -304,10 +350,10 @@ class WorkbenchHandler(BaseHTTPRequestHandler):
         """视频要支持 Range，否则进度条拖不动。"""
         project = self._project(pid)
         if project is None or name not in SERVABLE:
-            return self._text(404, "没有这个文件。")
+            return self._text(404, self._copy("err.media"))
         target = project.root / name
         if not target.is_file():
-            return self._text(404, f"还没生成 {name}。先运行 nt prepare。")
+            return self._text(404, self._copy("err.media_missing", file=name))
         size = target.stat().st_size
         start, end, status = 0, size - 1, 200
         header = self.headers.get("Range")
@@ -352,10 +398,14 @@ def open_project_id(pid: str, base_dir: Path) -> Project:
     return Project(base_dir / VIDEO_SUBDIR / pid)
 
 
-def index_html(base_dir: Path) -> str:
+def _copy(key: str, lang: str, **fmt) -> str:
+    return i18n.t(key, lang, **fmt)
+
+
+def index_html(base_dir: Path, lang: str = i18n.DEFAULT) -> str:
     rows = []
     for project in list_projects(base_dir):
-        summary = summarize(project)
+        summary = summarize(project, lang)
         if summary is None:
             continue
         rows.append(
@@ -366,78 +416,79 @@ def index_html(base_dir: Path) -> str:
     body = (
         f'<ul class="list">{"".join(rows)}</ul>'
         if rows
-        else '<p class="empty">还没有笔记。把视频拖进上面的框，或点「选择文件」。</p>'
+        else f'<p class="empty">{_copy("index.empty", lang)}</p>'
     )
     drop = (
         '<section class="drop" id="drop" tabindex="0" role="button">'
-        "<b>把视频拖到这里</b>"
-        "<span>只在本机转码与切片，不会传到任何远端。</span>"
+        f'<b>{_copy("index.drop", lang)}</b>'
+        f'<span>{_copy("index.drop_note", lang)}</span>'
         '<input type="file" id="pick" accept="video/*,audio/*,.mkv,.ts">'
         "</section>"
         '<output id="up" hidden></output>'
     )
     return _shell(
-        "帧记 · 我的笔记",
-        f'<main class="index"><h1>我的笔记</h1>{drop}{body}</main><script src="/static/app.js"></script>',
+        _copy("title.index", lang),
+        f'<main class="index"><div class="index-top"><h1>{_copy("index.title", lang)}</h1>'
+        f"{_lang_link(lang)}</div>{drop}{body}</main>",
+        lang,
     )
 
 
-def page_html(project: Project) -> str:
-    summary = summarize(project)
-    precision = api_payload(project)["precision"]
+def page_html(project: Project, lang: str = i18n.DEFAULT) -> str:
+    summary = summarize(project, lang)
+    precision = api_payload(project, lang)["precision"]
     note = ""
     if summary["note_html"]:
         note = summary["note_html"]
     elif summary["has_transcript"]:
-        note = '<p class="empty">还没有 note.md。运行 <code>nt note "视频路径"</code> 生成。</p>'
+        note = f'<p class="empty">{_copy("project.empty_note", lang)}</p>'
     else:
-        note = '<p class="empty">还没有 transcript.json。运行 <code>nt transcribe "视频路径"</code> 生成。</p>'
+        note = f'<p class="empty">{_copy("project.empty_transcript", lang)}</p>'
     head = (
-        f'<header><a href="/">我的笔记</a><i>/</i><b>{escape(summary["name"])}</b>'
-        f'<span>{summary["duration_text"]}</span></header>'
+        f'<header><a href="/">{_copy("index.title", lang)}</a><i>/</i><b>{escape(summary["name"])}</b>'
+        f'<span>{summary["duration_text"]}</span>{_lang_link(lang)}</header>'
         '<div class="run"><div class="steps">'
-        '<button data-step="prepare">准备素材</button>'
-        '<button data-step="transcribe">转写</button>'
-        '<button data-step="note">生成笔记</button>'
-        '<label><input type="checkbox" id="force">覆盖已有结果</label>'
-        "</div><p class=\"spend\">转写与生成笔记会调用云端服务，花你 key 的额度；准备素材只在本机跑 ffmpeg。</p>"
+        f'<button data-step="prepare">{_copy("step.prepare", lang)}</button>'
+        f'<button data-step="transcribe">{_copy("step.transcribe", lang)}</button>'
+        f'<button data-step="note">{_copy("step.note", lang)}</button>'
+        f'<label><input type="checkbox" id="force">{_copy("project.force", lang)}</label>'
+        f'</div><p class="spend">{_copy("project.spend", lang)}</p>'
         '<output id="job" hidden></output></div>'
     )
     video = (
         '<video id="clip" controls playsinline preload="metadata" '
         f'src="/media/{summary["id"]}/playback.mp4"></video>'
         if summary["has_playback"]
-        else '<p class="empty">还没有 playback.mp4。运行 <code>nt prepare "视频路径"</code> 生成。</p>'
+        else f'<p class="empty">{_copy("project.empty_playback", lang)}</p>'
     )
     if summary["note_source"]:
         tools = (
             '<div class="tools">'
-            '<button id="edit">编辑笔记</button><button id="save" hidden>保存</button>'
-            f'<a href="/export/{summary["id"]}">下载 Markdown</a>'
-            '<button id="focus">专注模式</button>'
+            f'<button id="edit">{_copy("tools.edit", lang)}</button>'
+            f'<button id="save" hidden>{_copy("tools.save", lang)}</button>'
+            f'<a href="/export/{summary["id"]}">{_copy("tools.export", lang)}</a>'
+            f'<button id="focus">{_copy("tools.focus", lang)}</button>'
             "</div>"
             f'<textarea id="editor" hidden spellcheck="false">{escape(summary["note_source"])}</textarea>'
-            '<p class="tip" hidden id="tip">保存只改 note.md，第一次保存会把原文留成 '
-            f'<code>{BACKUP_FILE}</code>。时间标记写成 <code>[00:18](#s-7)</code>（句子）或 '
-            "<code>[00:18](#seg-2)</code>（片段）这样才会变成能点的按钮。</p>"
+            f'<p class="tip" hidden id="tip">{_copy("tools.edit_tip", lang, backup=BACKUP_FILE)}</p>'
         )
     else:
         tools = ""
     return _shell(
-        f'{summary["name"]} · 帧记',
-        f"{head}<main class=\"split\"><section class=\"player\">{video}"
-        '<details id="source"><summary>转写原文</summary>'
-        f'<div class="find"><input id="query" type="search" placeholder="在原文里找关键词" autocomplete="off">'
+        f'{summary["name"]} · {i18n.BRAND}',
+        f'{head}<main class="split"><section class="player">{video}'
+        f'<details id="source"><summary>{_copy("project.source", lang)}</summary>'
+        f'<div class="find"><input id="query" type="search" placeholder="{_copy("project.find", lang)}" autocomplete="off">'
         f'<span id="hits"></span></div>'
         f'<p class="hint">{precision}</p>'
         '<ol id="lines"></ol>'
         "</details>"
-        f"</section><section class=\"note\">{tools}<div id=\"view\">{note}</div></section></main>"
-        "<script src=\"/static/app.js\"></script>",
+        f"</section><section class=\"note\">{tools}<div id=\"view\">{note}</div></section></main>",
+        lang,
     )
 
 
-def api_payload(project: Project) -> dict:
+def api_payload(project: Project, lang: str = i18n.DEFAULT) -> dict:
     transcript = project.read_json(TRANSCRIPT_FILE) or {}
     segments = []
     sentences = []
@@ -466,11 +517,11 @@ def api_payload(project: Project) -> dict:
         "id": project.root.name,
         "segments": segments,
         "sentences": sentences,
-        "precision": SENTENCE_PRECISION if sentences else PRECISION_TEXT,
+        "precision": _copy("precision.sentence" if sentences else "precision.chunk", lang),
     }
 
 
-def summarize(project: Project) -> dict:
+def summarize(project: Project, lang: str = i18n.DEFAULT) -> dict:
     record = project.read_source() or {}
     media = record.get("media") or {}
     source = record.get("source") or {}
@@ -480,28 +531,28 @@ def summarize(project: Project) -> dict:
     return {
         "id": project.root.name,
         "name": source.get("file_name") or project.root.name,
-        "duration_text": clock_text(seconds),
+        "duration_text": clock_text(seconds, lang),
         "seconds": seconds,
         "has_playback": (project.root / "playback.mp4").is_file(),
         "has_transcript": (project.root / TRANSCRIPT_FILE).is_file(),
         "note_html": markdown_html(note_text) if note_text else "",
         "note_source": note_text,
-        "stage": stage(artifacts, bool(note_text)),
+        "stage": stage(artifacts, bool(note_text), lang),
     }
 
 
-def stage(artifacts: dict, has_note: bool) -> str:
+def stage(artifacts: dict, has_note: bool, lang: str = i18n.DEFAULT) -> str:
     if has_note:
-        return "已生成笔记"
+        return _copy("stage.done_note", lang)
     if artifacts.get("transcript"):
-        return "已转写，未生成笔记"
+        return _copy("stage.transcribed", lang)
     if artifacts.get("audio"):
-        return "已准备素材，未转写"
-    return "仅导入"
+        return _copy("stage.prepared", lang)
+    return _copy("stage.imported", lang)
 
 
-def clock_text(seconds) -> str:
-    return "时长未知" if seconds is None else format_clock(float(seconds))
+def clock_text(seconds, lang: str = i18n.DEFAULT) -> str:
+    return _copy("stage.duration_unknown", lang) if seconds is None else format_clock(float(seconds))
 
 
 def read_note(project: Project) -> str:
@@ -569,10 +620,19 @@ def inline(text: str) -> str:
     return markup
 
 
-def _shell(title: str, body: str) -> str:
+def _lang_link(lang: str) -> str:
+    """切换链接永远指向另一种语言，产品名不翻。"""
+    other = "en" if lang == "zh" else "zh"
+    return f'<a class="lang" href="/lang/{other}" rel="nofollow">{_copy("lang.link", lang)}</a>'
+
+
+def _shell(title: str, body: str, lang: str = i18n.DEFAULT) -> str:
+    chosen = i18n.resolve(lang)
+    boot = json.dumps({"lang": chosen, "copy": i18n.client_copy(chosen)}, ensure_ascii=False)
     return (
-        "<!doctype html><html lang=\"zh-CN\"><head><meta charset=\"utf-8\">"
-        "<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">"
+        f'<!doctype html><html lang="{ATTRS[chosen]}"><head><meta charset="utf-8">'
+        '<meta name="viewport" content="width=device-width,initial-scale=1">'
         f"<title>{escape(title)}</title><link rel=\"stylesheet\" href=\"/static/style.css\">"
-        f"</head><body>{body}</body></html>"
+        f"</head><body>{body}<script>window.NT={boot};</script>"
+        '<script src="/static/app.js"></script></body></html>'
     )

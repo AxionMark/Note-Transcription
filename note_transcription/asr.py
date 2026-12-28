@@ -9,6 +9,7 @@ import urllib.error
 import urllib.request
 
 from .config import Provider
+from .i18n import DEFAULT, t
 
 RETRY_STATUS = {408, 429, 500, 502, 503, 504}
 MAX_MESSAGE_CHARS = 220
@@ -74,7 +75,9 @@ def clean_text(text: str) -> str:
     return " ".join(kept.split())
 
 
-def _post(url: str, api_key: str, body: bytes, boundary: str, timeout: float) -> dict:
+def _post(
+    url: str, api_key: str, body: bytes, boundary: str, timeout: float, lang: str = DEFAULT
+) -> dict:
     request = urllib.request.Request(
         url,
         data=body,
@@ -91,12 +94,12 @@ def _post(url: str, api_key: str, body: bytes, boundary: str, timeout: float) ->
     except urllib.error.HTTPError as exc:
         detail = error_detail(exc.read())
         if exc.code in RETRY_STATUS:
-            raise AsrRetry(f"接口返回 {exc.code}：{detail}") from exc
-        raise AsrError(f"接口返回 {exc.code}：{detail}") from exc
+            raise AsrRetry(t("net.status", lang, code=exc.code, detail=detail)) from exc
+        raise AsrError(t("net.status", lang, code=exc.code, detail=detail)) from exc
     except UnicodeEncodeError as exc:
-        raise AsrError(f"API key 里有 HTTP 头装不下的字符：{exc}") from exc
+        raise AsrError(t("net.header", lang, exc=exc)) from exc
     except (urllib.error.URLError, TimeoutError, OSError, ValueError) as exc:
-        raise AsrRetry(f"请求没跑通：{exc}") from exc
+        raise AsrRetry(t("net.failed", lang, exc=exc)) from exc
 
 
 def transcribe(
@@ -109,29 +112,30 @@ def transcribe(
     attempts: int = 3,
     backoff: float = 2.0,
     sleep=time.sleep,
+    lang: str = DEFAULT,
 ) -> str:
     """把一段音频交给服务商，返回整理过的文本。"""
     if not provider.base_url.startswith(("http://", "https://")):
-        raise AsrError(f"接口地址不合法：{provider.base_url}")
+        raise AsrError(t("net.url", lang, url=provider.base_url))
     if not api_key:
-        raise AsrError("没有 API key，填进 .env 的 NT_ASR_API_KEY。")
+        raise AsrError(t("asr.no_key", lang))
 
     url = provider.base_url.rstrip("/") + "/audio/transcriptions"
     body, boundary = build_multipart(provider.model, audio, filename, content_type)
     payload: dict = {}
     for attempt in range(1, attempts + 1):
         try:
-            payload = _post(url, api_key, body, boundary, timeout)
+            payload = _post(url, api_key, body, boundary, timeout, lang)
             break
         except AsrRetry as exc:
             if attempt == attempts:
-                raise AsrError(f"重试 {attempts} 次仍失败：{exc}") from exc
+                raise AsrError(t("net.retry", lang, attempts=attempts, exc=exc)) from exc
             sleep(backoff * attempt)
 
     if not isinstance(payload, dict) or "text" not in payload:
-        fields = ", ".join(sorted(payload)) if isinstance(payload, dict) else "无"
-        raise AsrError(f"响应里没有 text 字段，这个服务商可能不兼容（收到字段：{fields}）")
+        fields = ", ".join(sorted(payload)) if isinstance(payload, dict) else t("pl.none", lang)
+        raise AsrError(t("asr.no_text", lang, fields=fields))
     text = payload["text"]
     if not isinstance(text, str):
-        raise AsrError(f"响应里的 text 不是字符串，而是 {type(text).__name__}")
+        raise AsrError(t("asr.text_type", lang, type=type(text).__name__))
     return clean_text(text)

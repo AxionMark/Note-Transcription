@@ -13,7 +13,9 @@ from .config import (
     find_api_key,
     load_llm_provider,
     load_provider,
+    provider_label,
 )
+from .i18n import DEFAULT, t
 from .note import NOTE_FILE, NoteError, generate as generate_note, load_units
 from .probe import ProbeError, probe
 from .storage import TRANSCRIPT_FILE, Project, build_record, now_stamp, open_project
@@ -38,25 +40,26 @@ def run(
     force: bool = False,
     dry_run: bool = False,
     progress: Reporter | None = None,
+    lang: str = DEFAULT,
 ) -> None:
     """执行一个处理步骤，把提示和片段进度交给本次调用的接收方。"""
-    video_path = _resolve_video(video)
+    video_path = _resolve_video(video, lang)
     match step:
         case "import":
-            _import(video_path, base_dir, report)
+            _import(video_path, base_dir, report, lang)
         case "prepare":
-            _prepare(video_path, base_dir, report, force)
+            _prepare(video_path, base_dir, report, force, lang)
         case "transcribe":
-            _transcribe(video_path, base_dir, report, force, dry_run, progress or report)
+            _transcribe(video_path, base_dir, report, force, dry_run, progress or report, lang)
         case "note":
-            _note(video_path, base_dir, report, force, dry_run)
+            _note(video_path, base_dir, report, force, dry_run, lang)
         case _:
-            raise ValueError(f"不认识的步骤 {step}")
+            raise ValueError(t("pl.unknown_step", lang, step=step))
 
 
-def format_duration(seconds: float | None) -> str:
+def format_duration(seconds: float | None, lang: str = DEFAULT) -> str:
     if seconds is None:
-        return "未知"
+        return t("pl.unknown", lang)
     total = int(round(seconds))
     hours, remainder = divmod(total, 3600)
     minutes, secs = divmod(remainder, 60)
@@ -65,141 +68,198 @@ def format_duration(seconds: float | None) -> str:
     return f"{minutes:02d}:{secs:02d}"
 
 
-def _resolve_video(raw: str | Path) -> Path:
+def _resolve_video(raw: str | Path, lang: str = DEFAULT) -> Path:
     path = Path(raw).expanduser()
     if not path.exists():
-        raise UserError(f"文件不存在：{path}")
+        raise UserError(t("err.file_missing", lang, path=path))
     path = path.resolve()
     if not path.is_file():
-        raise UserError(f"这不是一个文件：{path}")
+        raise UserError(t("err.not_file", lang, path=path))
     return path
 
 
-def _import(video_path: Path, base_dir: Path, report: Reporter) -> None:
+def _import(video_path: Path, base_dir: Path, report: Reporter, lang: str) -> None:
     try:
-        info = probe(video_path)
+        info = probe(video_path, lang=lang)
     except ProbeError as exc:
         raise UserError(str(exc)) from exc
 
     project: Project = open_project(video_path, base_dir)
     existing = project.read_source()
     if existing is None and project.root.exists() and any(project.root.iterdir()):
-        raise UserError(f"项目目录已存在但没有可读取的 source.json：{project.root}")
+        raise UserError(t("err.no_source", lang, root=project.root))
 
     stat = video_path.stat()
     record = build_record(video_path, info, stat, project.root, existing)
     project.write_source(record)
 
     if project.read_source() != record:
-        raise UserError(f"写入后读回的内容不一致：{project.source_file}")
+        raise UserError(t("err.mismatch", lang, file=project.source_file))
 
     media = record["media"]
     artifacts = record.get("artifacts") or {}
     prepared = [entry["file"] for entry in (artifacts.get("playback"), artifacts.get("audio")) if entry]
-    report(f"{'重新导入' if existing else '已导入'} {video_path.name}")
-    report(f"  项目编号  {record['id']}")
-    report(f"  时长      {format_duration(media['duration_seconds'])}")
+    report(t("pl.reimported" if existing else "pl.imported", lang, name=video_path.name))
+    report(t("pl.id", lang, id=record["id"]))
+    report(t("pl.duration", lang, value=format_duration(media["duration_seconds"], lang)))
     if media["width"] and media["height"]:
-        report(f"  画面      {media['width']}x{media['height']} ({media['video_codec']})")
+        report(
+            t(
+                "pl.frame",
+                lang,
+                w=media["width"],
+                h=media["height"],
+                codec=media["video_codec"],
+            )
+        )
     else:
-        report(f"  画面      无视频尺寸 ({media['video_codec']})")
-    report(f"  声音      {media['audio_codec'] or '无'}")
-    report(f"  产物      {', '.join(prepared) if prepared else '尚未转码'}")
-    report(f"  记录      {project.source_file}")
-    report("  读回校验  一致")
+        report(t("pl.frame_none", lang, codec=media["video_codec"]))
+    report(t("pl.sound", lang, codec=media["audio_codec"] or t("pl.none", lang)))
+    report(t("pl.artifacts", lang, files=", ".join(prepared)) if prepared else t("pl.artifacts_none", lang))
+    report(t("pl.record", lang, path=project.source_file))
+    report(t("pl.readback", lang))
     if not media["has_audio"]:
-        report("  提示      该视频没有音频轨，后续转写会拿不到内容。")
+        report(t("pl.no_audio", lang))
 
 
-def _prepare(video_path: Path, base_dir: Path, report: Reporter, force: bool) -> None:
+def _prepare(video_path: Path, base_dir: Path, report: Reporter, force: bool, lang: str) -> None:
     project = open_project(video_path, base_dir)
     record = project.read_source()
     if record is None:
-        raise UserError(f'这个视频还没导入。先运行：nt import "{video_path}"')
+        raise UserError(t("err.not_imported", lang, video=video_path))
 
     if not force and artifacts_exist(record, project.root):
-        report(f"素材已准备好，跳过。要重新生成加 --force")
-        report(f"  目录      {project.root}")
+        report(t("pl.skip_prepare", lang))
+        report(t("pl.dir", lang, root=project.root))
         return
 
     try:
-        info = probe(video_path)
+        info = probe(video_path, lang=lang)
     except ProbeError as exc:
         raise UserError(str(exc)) from exc
 
-    report(f"正在准备 {video_path.name} 的播放与转写素材…")
+    report(t("pl.preparing", lang, name=video_path.name))
     try:
-        prepared = prepare(video_path, project.root, info)
+        prepared = prepare(video_path, project.root, info, lang)
     except TranscodeError as exc:
-        raise UserError(f"转码失败：{exc}") from exc
+        raise UserError(t("err.transcode", lang, exc=exc)) from exc
 
     playback = prepared.playback
     record = build_record(video_path, info, video_path.stat(), project.root, record)
     record["artifacts"] = {"playback": playback, "audio": prepared.audio}
     project.write_source(record)
     if project.read_source() != record:
-        raise UserError(f"写入后读回的内容不一致：{project.source_file}")
+        raise UserError(t("err.mismatch", lang, file=project.source_file))
 
-    report(f"已准备 {video_path.name}（{prepared.elapsed_seconds} 秒）")
+    report(t("pl.prepared", lang, name=video_path.name, secs=prepared.elapsed_seconds))
     report(
-        f"  播放      {playback['file']}  {format_size(playback['size_bytes'])}"
-        f"  视频 {playback['video_mode']} / 音频 {playback['audio_mode'] or '无'}"
+        t(
+            "pl.playback",
+            lang,
+            file=playback["file"],
+            size=format_size(playback["size_bytes"]),
+            vmode=playback["video_mode"],
+            amode=playback["audio_mode"] or t("pl.none", lang),
+        )
     )
     if prepared.audio:
         report(
-            f"  转写      {prepared.audio['file']}  {format_size(prepared.audio['size_bytes'])}"
-            f"  {prepared.audio['sample_rate']} Hz 单声道"
+            t(
+                "pl.audio",
+                lang,
+                file=prepared.audio["file"],
+                size=format_size(prepared.audio["size_bytes"]),
+                rate=prepared.audio["sample_rate"],
+            )
         )
     else:
-        report("  转写      无音频轨，没有生成 wav。")
-    report(f"  目录      {project.root}")
+        report(t("pl.audio_none", lang))
+    report(t("pl.dir", lang, root=project.root))
 
 
-def _report_plan(provider, plan: Plan, report: Reporter) -> None:
+def _report_plan(provider, plan: Plan, report: Reporter, lang: str) -> None:
     seconds = sum(chunk.duration for chunk in plan.chunks)
-    report(f"  服务商    {provider.label}  {provider.model}")
-    report(f"  上传到    {provider.base_url}/audio/transcriptions")
-    report(f"  音频      {plan.audio.name}  {format_duration(plan.duration)}  {format_size(plan.audio.stat().st_size)}")
-    report(f"  切片      {len(plan.chunks)} 段  平均 {seconds / len(plan.chunks):.1f} 秒/段  静音点优先")
-    report(f"  预计上传  {format_size(int(seconds * plan.fmt.bytes_per_second))}  {plan.fmt.describe}")
+    report(t("pl.provider", lang, label=provider_label(provider, lang), model=provider.model))
+    report(t("pl.upload_to", lang, url=f"{provider.base_url}/audio/transcriptions"))
+    report(
+        t(
+            "pl.audio_file",
+            lang,
+            file=plan.audio.name,
+            duration=format_duration(plan.duration, lang),
+            size=format_size(plan.audio.stat().st_size),
+        )
+    )
+    report(
+        t(
+            "pl.chunks",
+            lang,
+            count=len(plan.chunks),
+            avg=f"{seconds / len(plan.chunks):.1f}",
+        )
+    )
+    report(
+        t(
+            "pl.estimate",
+            lang,
+            size=format_size(int(seconds * plan.fmt.bytes_per_second)),
+            describe=plan.fmt.describe,
+        )
+    )
     edges = " → ".join(f"{chunk.end:.1f}" for chunk in plan.chunks[:6])
     if len(plan.chunks) > 6:
         edges += " → …"
-    report(f"  切点      {edges}")
+    report(t("pl.cuts", lang, edges=edges))
 
 
-def _transcribe(video_path: Path, base_dir: Path, report: Reporter, force: bool, dry_run: bool, progress: Reporter) -> None:
+def _transcribe(
+    video_path: Path,
+    base_dir: Path,
+    report: Reporter,
+    force: bool,
+    dry_run: bool,
+    progress: Reporter,
+    lang: str,
+) -> None:
     project = open_project(video_path, base_dir)
     record = project.read_source()
     if record is None:
-        raise UserError(f'这个视频还没导入。先运行：nt import "{video_path}"')
+        raise UserError(t("err.not_imported", lang, video=video_path))
     if not (record.get("artifacts") or {}).get("audio"):
-        raise UserError(f'音频素材没准备好，或源文件已换过。先运行：nt prepare "{video_path}"')
+        raise UserError(t("err.no_audio_ready", lang, video=video_path))
 
-    provider = load_provider(base_dir)
-    report(f"转写 {video_path.name}")
+    provider = load_provider(base_dir, lang=lang)
+    report(t("pl.transcribing", lang, name=video_path.name))
     try:
         if dry_run:
-            _report_plan(provider, build_plan(project, provider), report)
-            report("\n只出计划，没有联网。")
+            _report_plan(provider, build_plan(project, provider, lang), report, lang)
+            report(t("pl.dry_run", lang))
             return
-        api_key, key_source = find_api_key(provider, base_dir)
+        api_key, key_source = find_api_key(provider, base_dir, lang=lang)
         if api_key is None:
-            where = f"去 {provider.key_page} 建一个" if provider.key_page else "在你配置的转写服务里建一个"
-            data_env = base_dir / ".env"
+            where = (
+                t("pl.create_at", lang, page=provider.key_page)
+                if provider.key_page
+                else t("pl.create_generic", lang)
+            )
             raise UserError(
-                f"没找到转写用的 API key。{describe_key_search(provider, base_dir)}"
-                f"在数据目录的 {data_env} 里写一行 {provider.key_names[0]}=sk-你的key 最稳，"
-                f"在任何目录运行都读得到（完整示例见仓库里的 .env.example）；{where}。"
+                t(
+                    "pl.no_asr_key",
+                    lang,
+                    search=describe_key_search(provider, base_dir, lang=lang),
+                    env=base_dir / ".env",
+                    name=provider.key_names[0],
+                    where=where,
+                )
             )
 
         def announce(plan: Plan) -> None:
-            _report_plan(provider, plan, report)
-            report(f"  API key   {describe_key(api_key)}  来源 {key_source}\n")
+            _report_plan(provider, plan, report, lang)
+            report(t("pl.key", lang, desc=describe_key(api_key, lang), src=key_source) + "\n")
 
         def report_chunk(finished: int, total: int, chunk: Chunk, from_cache: bool) -> None:
-            mark = "读缓存" if from_cache else "已上传"
-            progress(f"  转写中 {finished}/{total} 段  第 {chunk.index} 段 {mark:<6}")
+            mark = t("pl.from_cache" if from_cache else "pl.uploaded", lang)
+            progress(t("pl.progress", lang, done=finished, total=total, index=chunk.index, mark=f"{mark:<6}"))
 
         result = run_transcribe(
             project,
@@ -208,6 +268,7 @@ def _transcribe(video_path: Path, base_dir: Path, report: Reporter, force: bool,
             force=force,
             on_progress=report_chunk,
             on_plan=announce,
+            lang=lang,
         )
     except TranscribeError as exc:
         report("")
@@ -227,66 +288,89 @@ def _transcribe(video_path: Path, base_dir: Path, report: Reporter, force: bool,
     }
     project.write_source(record)
 
-    report(f"\n已转写 {video_path.name}（{stats.elapsed_seconds} 秒）")
-    report(f"  片段      {stats.total} 段  新上传 {stats.uploaded}  复用缓存 {stats.cached}  空白 {stats.empty}")
-    report(f"  实际上传  {format_size(stats.bytes_sent)}")
-    report(f"  文件      {transcript}  {format_size(transcript.stat().st_size)}")
+    report(t("pl.transcribed", lang, name=video_path.name, secs=stats.elapsed_seconds))
+    report(
+        t(
+            "pl.segments",
+            lang,
+            total=stats.total,
+            up=stats.uploaded,
+            cached=stats.cached,
+            empty=stats.empty,
+        )
+    )
+    report(t("pl.sent", lang, size=format_size(stats.bytes_sent)))
+    report(t("pl.file", lang, path=transcript, size=format_size(transcript.stat().st_size)))
     first = next((segment["text"] for segment in result.segments if segment["text"]), "")
-    report(f"  开头      {first[:36] if first else '（没识别出文字）'}")
+    report(t("pl.head", lang, text=first[:36] if first else t("pl.head_none", lang)))
 
 
-def _report_note_plan(provider: LlmProvider, level: str, chosen: list[dict], report: Reporter) -> None:
-    named = "句子" if level == "sentence" else "片段"
+def _report_note_plan(
+    provider: LlmProvider, level: str, chosen: list[dict], report: Reporter, lang: str
+) -> None:
     chars = sum(len(unit["text"]) for unit in chosen)
-    report(f"  服务商    {provider.label}  {provider.model}")
-    report(f"  发送到    {llm.endpoint(provider)}")
-    report(f"  引用单位  {len(chosen)} {named}  跳转到{named[:-1]}起点")
-    report(f"  送出字数  {chars} 字")
+    report(t("pl.provider", lang, label=provider_label(provider, lang), model=provider.model))
+    report(t("pl.send_to", lang, url=llm.endpoint(provider)))
+    report(
+        t("pl.units_sentence" if level == "sentence" else "pl.units_chunk", lang, count=len(chosen))
+    )
+    report(t("pl.chars", lang, count=chars))
 
 
-def _note(video_path: Path, base_dir: Path, report: Reporter, force: bool, dry_run: bool) -> None:
+def _note(video_path: Path, base_dir: Path, report: Reporter, force: bool, dry_run: bool, lang: str) -> None:
     project = open_project(video_path, base_dir)
     record = project.read_source()
     if record is None:
-        raise UserError(f'这个视频还没导入。先运行：nt import "{video_path}"')
+        raise UserError(t("err.not_imported", lang, video=video_path))
     if not (project.root / TRANSCRIPT_FILE).is_file():
-        raise UserError(f'还没有转写结果。先运行：nt transcribe "{video_path}"')
+        raise UserError(t("err.no_transcript", lang, video=video_path))
     note_file = project.root / NOTE_FILE
     if note_file.exists() and not force:
-        raise UserError(f"笔记已存在：{note_file}。要重写加 --force。")
+        raise UserError(t("err.note_exists", lang, file=note_file))
 
     try:
-        provider = load_llm_provider(base_dir)
+        provider = load_llm_provider(base_dir, lang=lang)
     except ValueError as exc:
         raise UserError(str(exc)) from exc
-    report(f"生成笔记 {video_path.name}")
+    report(t("pl.generating_note", lang, name=video_path.name))
     try:
-        level, chosen = load_units(project)
+        level, chosen = load_units(project, lang)
         if dry_run:
-            _report_note_plan(provider, level, chosen, report)
-            report("\n只出计划，没有联网。")
+            _report_note_plan(provider, level, chosen, report, lang)
+            report(t("pl.dry_run", lang))
             return
-        api_key, key_source = find_api_key(provider, base_dir)
+        api_key, key_source = find_api_key(provider, base_dir, lang=lang)
         if api_key is None:
             where = (
-                f"去 {provider.key_page} 建一个"
+                t("pl.create_at", lang, page=provider.key_page)
                 if provider.key_page
-                else "在你配置的语言模型服务里建一个"
+                else t("pl.create_llm_generic", lang)
             )
-            example = "sk-ant-你的key" if provider.api == "anthropic" else "sk-你的key"
-            if provider.api == "anthropic":
-                fallback = f"（也可以写进 {provider.key_names[1]}）"
-            else:
-                fallback = f"，没有单独的模型 key 就复用转写那把（{provider.key_names[1]}）"
+            example = t(
+                "pl.example.anthropic" if provider.api == "anthropic" else "pl.example.openai", lang
+            )
+            fallback = (
+                t("pl.llm_alt", lang, name=provider.key_names[1])
+                if provider.api == "anthropic"
+                else t("pl.llm_fallback", lang, name=provider.key_names[1])
+            )
             raise UserError(
-                f"没找到语言模型用的 API key。{describe_key_search(provider, base_dir)}"
-                f"在数据目录的 {base_dir / '.env'} 里写一行 {provider.key_names[0]}={example}{fallback}，{where}。"
+                t(
+                    "pl.no_llm_key",
+                    lang,
+                    search=describe_key_search(provider, base_dir, lang=lang),
+                    env=base_dir / ".env",
+                    name=provider.key_names[0],
+                    example=example,
+                    fallback=fallback,
+                    where=where,
+                )
             )
-        _report_note_plan(provider, level, chosen, report)
-        report(f"  API key   {describe_key(api_key)}  来源 {key_source}\n")
-        result = generate_note(project, provider, api_key)
+        _report_note_plan(provider, level, chosen, report, lang)
+        report(t("pl.key", lang, desc=describe_key(api_key, lang), src=key_source) + "\n")
+        result = generate_note(project, provider, api_key, lang)
     except llm.LlmError as exc:
-        raise UserError(f"笔记生成失败：{exc}\n已有的笔记和转写原文都没有被动过。") from exc
+        raise UserError(t("err.note_failed", lang, exc=exc)) from exc
     except NoteError as exc:
         raise UserError(str(exc)) from exc
 
@@ -303,13 +387,13 @@ def _note(video_path: Path, base_dir: Path, report: Reporter, force: bool, dry_r
     }
     project.write_source(record)
 
-    report(f"已生成笔记 {video_path.name}")
-    report(f"  时间标记  {result.citations} 处")
-    report(f"  文件      {note_file}  {format_size(note_file.stat().st_size)}")
+    report(t("pl.note_done", lang, name=video_path.name))
+    report(t("pl.stamps", lang, count=result.citations))
+    report(t("pl.file", lang, path=note_file, size=format_size(note_file.stat().st_size)))
     head = next((line for line in result.markdown.splitlines() if line.strip()), "")
-    report(f"  首行      {head[:40] if head else '（空）'}")
+    report(t("pl.first_line", lang, text=head[:40] if head else t("pl.first_line_empty", lang)))
     for warning in result.warnings:
-        report(f"  提示      {warning}")
+        report(t("pl.warning", lang, text=warning))
 
 
 def format_size(num_bytes: int) -> str:

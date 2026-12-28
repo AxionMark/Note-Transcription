@@ -15,6 +15,7 @@ from pathlib import Path
 from . import align, asr
 from .align import number_sentences
 from .config import Provider
+from .i18n import DEFAULT, t
 from .probe import probe
 from .storage import TRANSCRIPT_FILE, Project, now_stamp
 from .transcode import AUDIO_FILE, SAMPLE_RATE, encoder_available, list_encoders
@@ -102,18 +103,20 @@ class Plan:
     gaps: tuple[float, ...] = ()
 
 
-def _ffmpeg_exe() -> str:
+def _ffmpeg_exe(lang: str = DEFAULT) -> str:
     exe = shutil.which("ffmpeg")
     if exe is None:
-        raise TranscribeError("找不到 ffmpeg。请先运行 nt doctor 看怎么装。")
+        raise TranscribeError(t("tr.no_ffmpeg", lang))
     return exe
 
 
-def silence_points(audio: Path, db: float = SILENCE_DB, hold: float = SILENCE_MIN_HOLD) -> list[float]:
+def silence_points(
+    audio: Path, db: float = SILENCE_DB, hold: float = SILENCE_MIN_HOLD, lang: str = DEFAULT
+) -> list[float]:
     """静音区间的中点，切在这里不会掐断说话。"""
     result = subprocess.run(
         [
-            _ffmpeg_exe(), "-hide_banner", "-nostdin", "-loglevel", "info",
+            _ffmpeg_exe(lang), "-hide_banner", "-nostdin", "-loglevel", "info",
             "-i", str(audio),
             "-af", f"silencedetect=noise={db}dB:d={hold}",
             "-f", "null", "-",
@@ -132,7 +135,7 @@ def silence_points(audio: Path, db: float = SILENCE_DB, hold: float = SILENCE_MI
     return sorted({round((start + end) / 2, 3) for start, end in zip(starts, ends)})
 
 
-def speech_gaps(audio: Path) -> list[float]:
+def speech_gaps(audio: Path, lang: str = DEFAULT) -> list[float]:
     """说话之间的短停顿，用来给句子边界校一下时间。
 
     切片用的阈值很严（真要静下来 0.25 秒），连续讲话的素材整份只找得出几处，
@@ -156,10 +159,12 @@ def _pick_cut(points: list[float], want: float, floor: float, ceiling: float) ->
     return round(min(inside, key=lambda point: abs(point - want)), 3)
 
 
-def plan_chunks(duration: float, points: list[float], max_seconds: float) -> list[Chunk]:
+def plan_chunks(
+    duration: float, points: list[float], max_seconds: float, lang: str = DEFAULT
+) -> list[Chunk]:
     """按 TARGET_SECONDS 规划切点，同时不越过服务商单次上限。"""
     if duration <= 0:
-        raise TranscribeError("音频时长读不出来，先重跑 nt prepare。")
+        raise TranscribeError(t("tr.no_duration", lang))
     duration = round(duration, 3)
     chunks: list[Chunk] = []
     cursor = 0.0
@@ -177,11 +182,11 @@ def plan_chunks(duration: float, points: list[float], max_seconds: float) -> lis
     return chunks
 
 
-def chunk_bytes(audio: Path, chunk: Chunk, fmt: ChunkFormat) -> bytes:
+def chunk_bytes(audio: Path, chunk: Chunk, fmt: ChunkFormat, lang: str = DEFAULT) -> bytes:
     """把一段音频取成字节，不落临时文件。"""
     result = subprocess.run(
         [
-            _ffmpeg_exe(), "-hide_banner", "-nostdin", "-loglevel", "error", "-y",
+            _ffmpeg_exe(lang), "-hide_banner", "-nostdin", "-loglevel", "error", "-y",
             "-ss", f"{chunk.start:.3f}", "-t", f"{chunk.duration:.3f}", "-i", str(audio),
             "-vn", "-sn", "-dn", "-map_metadata", "-1", "-ac", "1", "-ar", str(SAMPLE_RATE),
             *fmt.flags, "-f", fmt.name, "pipe:1",
@@ -191,13 +196,20 @@ def chunk_bytes(audio: Path, chunk: Chunk, fmt: ChunkFormat) -> bytes:
     )
     if result.returncode != 0:
         detail = (result.stderr or b"").decode("utf-8", "replace").strip()
-        raise TranscribeError(f"切第 {chunk.index} 段失败：{detail or f'ffmpeg 退出码 {result.returncode}'}")
+        raise TranscribeError(
+            t(
+                "tr.cut_fail",
+                lang,
+                index=chunk.index,
+                detail=detail or t("tc.exit", lang, code=result.returncode),
+            )
+        )
     if not result.stdout:
-        raise TranscribeError(f"切第 {chunk.index} 段拿到 0 字节。")
+        raise TranscribeError(t("tr.cut_empty", lang, index=chunk.index))
     return result.stdout
 
 
-def _signature(provider: Provider, audio: Path, fmt: ChunkFormat) -> str:
+def _signature(provider: Provider, audio: Path, fmt: ChunkFormat, lang: str = DEFAULT) -> str:
     settings = (provider.base_url, provider.model, fmt.name)
     digest = hashlib.sha256(repr(settings).encode("utf-8") + b"\0")
     try:
@@ -205,7 +217,7 @@ def _signature(provider: Provider, audio: Path, fmt: ChunkFormat) -> str:
             while block := stream.read(1024 * 1024):
                 digest.update(block)
     except OSError as exc:
-        raise TranscribeError(f"读取音频以校验转写缓存失败：{exc}") from exc
+        raise TranscribeError(t("tr.cache_read", lang, exc=exc)) from exc
     return digest.hexdigest()
 
 
@@ -224,24 +236,24 @@ def _save_cache(project: Project, signature: str, plan: list, done: dict[int, st
     )
 
 
-def build_plan(project: Project, provider: Provider) -> Plan:
+def build_plan(project: Project, provider: Provider, lang: str = DEFAULT) -> Plan:
     """扫描静音点并给出切片计划，全程不联网。"""
     audio = project.root / AUDIO_FILE
     if not audio.is_file():
-        raise TranscribeError(f"还没有 {AUDIO_FILE}，先运行 nt prepare。")
-    info = probe(audio, require_video=False)
+        raise TranscribeError(t("tr.no_audio", lang, file=AUDIO_FILE))
+    info = probe(audio, require_video=False, lang=lang)
     if not info.duration_seconds:
-        raise TranscribeError(f"{AUDIO_FILE} 读不出时长，先重跑 nt prepare --force。")
+        raise TranscribeError(t("tr.audio_no_duration", lang, file=AUDIO_FILE))
     fmt = chunk_format(encoder_available(list_encoders(), "libmp3lame"))
     max_seconds = min(float(provider.max_seconds), provider.max_bytes / fmt.bytes_per_second)
-    points = silence_points(audio)
+    points = silence_points(audio, lang=lang)
     return Plan(
-        chunks=plan_chunks(info.duration_seconds, points, max_seconds),
+        chunks=plan_chunks(info.duration_seconds, points, max_seconds, lang),
         duration=info.duration_seconds,
         audio=audio,
         fmt=fmt,
         silence=tuple(points),
-        gaps=tuple(speech_gaps(audio)),
+        gaps=tuple(speech_gaps(audio, lang)),
     )
 
 
@@ -253,15 +265,16 @@ def run(
     workers: int | None = None,
     on_progress=None,
     on_plan=None,
+    lang: str = DEFAULT,
 ) -> Result:
     """转写整个项目，写出 transcript.json，中断后重跑只补没完成的片段。"""
     workers = workers or MAX_WORKERS
-    planned = build_plan(project, provider)
+    planned = build_plan(project, provider, lang)
     chunks, audio, fmt = planned.chunks, planned.audio, planned.fmt
     if on_plan is not None:
         on_plan(planned)
     spans = [[chunk.start, chunk.end] for chunk in chunks]
-    signature = _signature(provider, audio, fmt)
+    signature = _signature(provider, audio, fmt, lang)
     done: dict[int, str] = {} if force else _load_cache(project, signature, spans)
 
     stats = Stats(total=len(chunks))
@@ -289,11 +302,13 @@ def run(
             report(chunk, True)
             return
         try:
-            data = chunk_bytes(audio, chunk, fmt)
-            text = asr.transcribe(provider, api_key, data, f"chunk{fmt.suffix}", fmt.mime)
+            data = chunk_bytes(audio, chunk, fmt, lang)
+            text = asr.transcribe(
+                provider, api_key, data, f"chunk{fmt.suffix}", fmt.mime, lang=lang
+            )
         except (TranscribeError, asr.AsrError, OSError) as exc:
             abort.set()
-            errors.append(f"第 {chunk.index}/{stats.total} 段：{exc}")
+            errors.append(t("tr.failed_chunk", lang, index=chunk.index, total=stats.total, exc=exc))
             return
         with lock:
             done[chunk.index] = text
@@ -306,7 +321,9 @@ def run(
         list(pool.map(handle, chunks))
 
     if errors:
-        raise TranscribeError(f"{errors[0]}（已完成 {len(done)}/{stats.total} 段，重跑会接着这里继续）")
+        raise TranscribeError(
+            t("tr.partial", lang, first=errors[0], done=len(done), total=stats.total)
+        )
 
     stats.elapsed_seconds = round(time.monotonic() - started, 1)
     sentences = number_sentences(

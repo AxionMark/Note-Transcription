@@ -1,4 +1,15 @@
 // 工作台前端：把 note.md 里的时间标记接上播放器。没有构建步骤，直接就是这段。
+// 界面文案由服务端按语言塞进 window.NT.copy（工单 #8），这里只做占位符替换。
+const COPY = (window.NT && window.NT.copy) || {};
+
+function t(key, fmt) {
+  let text = COPY[key] || key;
+  Object.keys(fmt || {}).forEach((name) => {
+    text = text.split("{" + name + "}").join(fmt[name]);
+  });
+  return text;
+}
+
 const parts = location.pathname.split("/");
 const id = parts[1] === "p" ? parts[2] : null;
 const clip = document.getElementById("clip");
@@ -70,7 +81,7 @@ function render(term) {
   });
   lines.replaceChildren(...items);
   const found = items.filter((item) => !item.hidden).length;
-  if (hits) hits.textContent = needle ? `命中 ${found} / ${units.length} ${bySentence ? "句" : "段"}` : "";
+  if (hits) hits.textContent = needle ? t("js.hits", {found, total: units.length, unit: t(bySentence ? "js.hits_sentence" : "js.hits_chunk")}) : "";
 }
 
 function matches(text, needle) {
@@ -121,7 +132,7 @@ buttons.forEach((button) => {
 });
 
 async function start(step) {
-  if (step !== "prepare" && !confirm("「" + step + "」会调用云端服务，花你 key 的额度。继续吗？")) return;
+  if (step !== "prepare" && !confirm(t("js.confirm_spend", {step}))) return;
   let reply;
   try {
     reply = await fetch(`/run/${id}`, {
@@ -130,7 +141,7 @@ async function start(step) {
       body: JSON.stringify({ step: step, force: Boolean(force && force.checked) }),
     });
   } catch (error) {
-    return show({ status: "failed", stage: "连不上本地服务", detail: String(error), log: [] });
+    return show({ status: "failed", stage: t("js.no_server"), detail: String(error), log: [] });
   }
   const raw = await reply.text();
   let data = null;
@@ -140,10 +151,10 @@ async function start(step) {
     data = null;
   }
   if (!reply.ok) {
-    return show({ status: "failed", stage: "没能启动", detail: (data && data.job) || raw, log: [] });
+    return show({ status: "failed", stage: t("js.not_started"), detail: (data && data.job) || raw, log: [] });
   }
   buttons.forEach((button) => (button.disabled = true));
-  show({ status: "running", stage: "排队中", detail: "", log: [] });
+  show({ status: "running", stage: t("js.queued"), detail: "", log: [] });
   poll(data.job);
 }
 
@@ -153,7 +164,7 @@ async function poll(name) {
     if (!reply.ok) {
       // 服务重启过就查不到这个任务了，别把按钮永久按住
       buttons.forEach((button) => (button.disabled = false));
-      return show({ status: "failed", stage: "任务不在了", detail: "本地服务可能重启过，再点一次。", log: [] });
+      return show({ status: "failed", stage: t("js.job_gone"), detail: t("js.job_gone_detail"), log: [] });
     }
     const snap = await reply.json().catch(() => null);
     if (!snap) return;
@@ -208,36 +219,36 @@ function send(file) {
   xhr.open("POST", "/upload");
   xhr.setRequestHeader("X-File-Name", encodeURIComponent(file.name));
   xhr.upload.onprogress = (event) => {
-    if (event.lengthComputable) say(`上传 ${Math.round((event.loaded / event.total) * 100)}%`);
+    if (event.lengthComputable) say(t("js.uploading", {pct: Math.round((event.loaded / event.total) * 100)}));
   };
   xhr.onload = () => {
-    const note = xhr.responseText || "上传失败。";
+    const note = xhr.responseText || t("js.upload_failed");
     if (xhr.status !== 200) return say(note, true);
     let data;
     try {
       data = JSON.parse(note);
     } catch (error) {
-      return say("服务端回的不是 JSON，传失败了。", true);
+      return say(t("js.not_json"), true);
     }
     watch(data);
   };
-  xhr.onerror = () => say("上传中断了，本地服务还开着吗？", true);
+  xhr.onerror = () => say(t("js.upload_cut"), true);
   xhr.send(file);
 }
 
 async function watch(data) {
-  say(`正在导入 ${data.name}，接着转码…`);
+  say(t("js.importing", {name: data.name}));
   for (;;) {
     const reply = await fetch(`/job/${data.job}`);
     const snap = reply.ok ? await reply.json().catch(() => null) : null;
     if (!snap) return;
     if (snap.status === "done") {
-      say("好了，正在打开笔记页…");
+      say(t("js.opening"));
       location.href = `/p/${data.project}`;
       return;
     }
-    if (snap.status === "failed") return say(snap.detail || "导入或转码失败了。", true);
-    say(snap.detail || "转码中…");
+    if (snap.status === "failed") return say(snap.detail || t("js.import_failed"), true);
+    say(snap.detail || t("js.transcoding"));
     await new Promise((done) => setTimeout(done, 700));
   }
 }
@@ -276,7 +287,7 @@ function setEditing(on) {
   editor.hidden = !on;
   saveButton.hidden = !on;
   tip.hidden = !on;
-  editButton.textContent = on ? "关闭编辑" : "编辑笔记";
+  editButton.textContent = t(on ? "js.edit_close" : "js.edit_open");
   if (!on) editor.value = editor.dataset.saved || editor.value;
 }
 
@@ -289,12 +300,12 @@ async function save() {
   }).catch(() => null);
   if (!reply) {
     saveButton.disabled = false;
-    return show({ status: "failed", stage: "没存上", detail: "本地服务没响应。", log: [] });
+    return show({ status: "failed", stage: t("js.not_saved"), detail: t("js.no_response"), log: [] });
   }
   const raw = await reply.text();
   if (!reply.ok) {
     saveButton.disabled = false;
-    return show({ status: "failed", stage: "没存上", detail: raw.slice(0, 200), log: [] });
+    return show({ status: "failed", stage: t("js.not_saved"), detail: raw.slice(0, 200), log: [] });
   }
   editor.dataset.saved = editor.value;
   location.reload();
@@ -320,5 +331,5 @@ function outline() {
 function setFocus(on) {
   document.body.classList.toggle("focus", on);
   localStorage.setItem("nt-focus", on ? "on" : "off");
-  focusButton.textContent = on ? "退出专注" : "专注模式";
+  focusButton.textContent = t(on ? "js.focus_on" : "js.focus_off");
 }

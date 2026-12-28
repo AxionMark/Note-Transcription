@@ -6,6 +6,8 @@ import os
 from dataclasses import dataclass, replace
 from pathlib import Path
 
+from .i18n import DEFAULT, t
+
 
 @dataclass(frozen=True)
 class Provider:
@@ -16,6 +18,8 @@ class Provider:
     key_page: str
     max_bytes: int
     max_seconds: int
+    # 服务商名字不参与翻译逻辑，只多带一个英文名给英文界面用。
+    label_en: str = ""
 
 
 DEFAULT_PROVIDER = Provider(
@@ -26,6 +30,7 @@ DEFAULT_PROVIDER = Provider(
     key_page="https://cloud.siliconflow.cn/account/ak",
     max_bytes=50 * 1024 * 1024,
     max_seconds=3600,
+    label_en="SiliconFlow",
 )
 
 # 换成别的 OpenAI 兼容服务后，它的限长我们无从核实，按已知最严的一档切片。
@@ -37,6 +42,7 @@ CUSTOM_PROVIDER = Provider(
     key_page="",
     max_bytes=25 * 1024 * 1024,
     max_seconds=1800,
+    label_en="Custom service",
 )
 
 
@@ -50,6 +56,7 @@ class LlmProvider:
     max_tokens: int
     # openai = /chat/completions；anthropic = /messages。两种情况都只用标准库直连。
     api: str = "openai"
+    label_en: str = ""
 
 
 # 笔记生成默认复用转写那把 key：同一家服务商，用户只配一次就能跑完整条链路。
@@ -60,6 +67,7 @@ DEFAULT_LLM_PROVIDER = LlmProvider(
     key_names=("NT_LLM_API_KEY", "NT_ASR_API_KEY", "SILICONFLOW_API_KEY"),
     key_page="https://cloud.siliconflow.cn/account/ak",
     max_tokens=4096,
+    label_en="SiliconFlow",
 )
 
 CUSTOM_LLM_PROVIDER = LlmProvider(
@@ -69,6 +77,7 @@ CUSTOM_LLM_PROVIDER = LlmProvider(
     key_names=("NT_LLM_API_KEY", "NT_ASR_API_KEY"),
     key_page="",
     max_tokens=DEFAULT_LLM_PROVIDER.max_tokens,
+    label_en="Custom service",
 )
 
 # Anthropic 走 Messages API（决策记录 §5 的第二条接入路径）。不引入官方 SDK，
@@ -81,6 +90,7 @@ ANTHROPIC_LLM_PROVIDER = LlmProvider(
     key_page="https://console.anthropic.com/settings/keys",
     max_tokens=4096,
     api="anthropic",
+    label_en="Anthropic",
 )
 
 
@@ -100,32 +110,53 @@ def read_env_file(path: Path) -> dict[str, str]:
     return values
 
 
-def env_labels(base_dir: Path, cwd: Path | None = None) -> list[tuple[str, Path]]:
+def env_labels(
+    base_dir: Path, cwd: Path | None = None, lang: str = DEFAULT
+) -> list[tuple[str, Path]]:
     """配置文件的查找顺序，缺 key 时也要按这个顺序报给用户。"""
     ordered: list[tuple[str, Path]] = []
-    for label, folder in (("当前目录", cwd or Path.cwd()), ("数据目录", base_dir)):
+    for key, folder in (
+        ("cfg.dir.cwd", cwd or Path.cwd()),
+        ("cfg.dir.data", base_dir),
+    ):
+        label = t(key, lang)
         env_file = Path(folder) / ".env"
         if env_file not in [seen for _, seen in ordered]:
             ordered.append((label, env_file))
     return ordered
 
 
-def describe_key_search(provider: AnyProvider, base_dir: Path, cwd: Path | None = None) -> str:
+def provider_label(provider: AnyProvider, lang: str = DEFAULT) -> str:
+    if lang == "en" and provider.label_en:
+        return provider.label_en
+    return provider.label
+
+
+def describe_key_search(
+    provider: AnyProvider, base_dir: Path, cwd: Path | None = None, lang: str = DEFAULT
+) -> str:
     """没找到 key 时说清查过哪些位置，否则用户会以为已经填好的 key 凭空消失了。"""
-    spots = "、".join(
-        f"{label} {path}（{'文件里没有这个变量' if path.is_file() else '文件不存在'}）"
-        for label, path in env_labels(base_dir, cwd)
+    spots = t("cfg.env.sep", lang).join(
+        t(
+            "cfg.env.spot",
+            lang,
+            label=label,
+            path=path,
+            state=t("cfg.env.no_var" if path.is_file() else "cfg.env.no_file", lang),
+        )
+        for label, path in env_labels(base_dir, cwd, lang)
     )
-    return f"查过环境变量 {' 或 '.join(provider.key_names)}，以及 {spots}。"
+    names = t("cfg.name.or", lang).join(provider.key_names)
+    return t("cfg.env.searched", lang, names=names, spots=spots)
 
 
-def setting(name: str, base_dir: Path, cwd: Path | None = None) -> tuple[str | None, str]:
+def setting(name: str, base_dir: Path, cwd: Path | None = None, lang: str = DEFAULT) -> tuple[str | None, str]:
     """返回配置值和它来自哪里，找不到时值为 None。环境变量优先。"""
     from_environ = os.environ.get(name)
     if from_environ:
-        return from_environ, "环境变量"
+        return from_environ, t("cfg.source.environ", lang)
 
-    for label, env_file in env_labels(base_dir, cwd):
+    for label, env_file in env_labels(base_dir, cwd, lang):
         if env_file.is_file():
             value = read_env_file(env_file).get(name)
             if value:
@@ -133,7 +164,7 @@ def setting(name: str, base_dir: Path, cwd: Path | None = None) -> tuple[str | N
     return None, ""
 
 
-def load_provider(base_dir: Path, cwd: Path | None = None) -> Provider:
+def load_provider(base_dir: Path, cwd: Path | None = None, lang: str = DEFAULT) -> Provider:
     provider = DEFAULT_PROVIDER
     base_url, _ = setting("NT_ASR_BASE_URL", base_dir, cwd)
     if base_url and base_url.rstrip("/") != provider.base_url:
@@ -144,38 +175,45 @@ def load_provider(base_dir: Path, cwd: Path | None = None) -> Provider:
     return provider
 
 
-def load_llm_provider(base_dir: Path, cwd: Path | None = None) -> LlmProvider:
+def load_llm_provider(base_dir: Path, cwd: Path | None = None, lang: str = DEFAULT) -> LlmProvider:
     """笔记生成用的语言模型，配置项与转写分开，默认同一家服务商。"""
-    api, _ = setting("NT_LLM_PROVIDER", base_dir, cwd)
+    api, _ = setting("NT_LLM_PROVIDER", base_dir, cwd, lang)
     name = (api or "openai").strip().lower()
     if name == "anthropic":
         provider = ANTHROPIC_LLM_PROVIDER
     elif name == "openai":
         provider = DEFAULT_LLM_PROVIDER
     else:
-        raise ValueError(f"NT_LLM_PROVIDER={api!r} 不认识，只能填 openai（默认）或 anthropic。")
-    base_url, _ = setting("NT_LLM_BASE_URL", base_dir, cwd)
+        raise ValueError(t("cfg.bad_llm_provider", lang, value=api))
+    base_url, _ = setting("NT_LLM_BASE_URL", base_dir, cwd, lang)
     if base_url and base_url.rstrip("/") != provider.base_url:
         if provider.api == "anthropic":
             # 换地址仍按 Anthropic 协议发 /messages，不把转写服务商的 key 带过去。
-            provider = replace(provider, base_url=base_url.rstrip("/"), label="自定义服务")
+            provider = replace(
+                provider,
+                base_url=base_url.rstrip("/"),
+                label=CUSTOM_LLM_PROVIDER.label,
+                label_en=CUSTOM_LLM_PROVIDER.label_en,
+            )
         else:
             provider = replace(CUSTOM_LLM_PROVIDER, base_url=base_url.rstrip("/"))
-    model, _ = setting("NT_LLM_MODEL", base_dir, cwd)
+    model, _ = setting("NT_LLM_MODEL", base_dir, cwd, lang)
     if model:
         provider = replace(provider, model=model)
     return provider
 
 
-def find_api_key(provider: AnyProvider, base_dir: Path, cwd: Path | None = None) -> tuple[str | None, str]:
+def find_api_key(
+    provider: AnyProvider, base_dir: Path, cwd: Path | None = None, lang: str = DEFAULT
+) -> tuple[str | None, str]:
     for name in provider.key_names:
-        value, source = setting(name, base_dir, cwd)
+        value, source = setting(name, base_dir, cwd, lang)
         if value:
-            return value, f"{source}（{name}）"
+            return value, t("cfg.key.source", lang, source=source, name=name)
     return None, ""
 
 
-def describe_key(value: str) -> str:
+def describe_key(value: str, lang: str = DEFAULT) -> str:
     if len(value) <= 8:
-        return f"已配置（长度 {len(value)}）"
-    return f"已配置（末 4 位 {value[-4:]}）"
+        return t("cfg.key.length", lang, n=len(value))
+    return t("cfg.key.tail", lang, tail=value[-4:])

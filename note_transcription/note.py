@@ -7,6 +7,7 @@ from dataclasses import dataclass, field
 
 from . import llm
 from .config import LlmProvider
+from .i18n import DEFAULT, t
 from .storage import TRANSCRIPT_FILE, Project
 
 NOTE_FILE = "note.md"
@@ -46,13 +47,13 @@ def format_clock(seconds: float) -> str:
     return f"{hours}:{minutes:02d}:{secs:02d}" if hours else f"{minutes:02d}:{secs:02d}"
 
 
-def load_segments(project: Project) -> list[dict]:
+def load_segments(project: Project, lang: str = DEFAULT) -> list[dict]:
     transcript = project.read_json(TRANSCRIPT_FILE)
     if transcript is None:
-        raise NoteError(f"找不到 {TRANSCRIPT_FILE}，这个视频还没转写过。")
+        raise NoteError(t("note.no_transcript", lang, file=TRANSCRIPT_FILE))
     segments = transcript.get("segments")
     if not isinstance(segments, list):
-        raise NoteError(f"{TRANSCRIPT_FILE} 里没有 segments 列表，建议重跑一次转写。")
+        raise NoteError(t("note.no_segments", lang, file=TRANSCRIPT_FILE))
     return segments
 
 
@@ -81,11 +82,11 @@ def units(segments: list[dict]) -> tuple[str, list[dict]]:
     ]
 
 
-def load_units(project: Project) -> tuple[str, list[dict]]:
-    return units(load_segments(project))
+def load_units(project: Project, lang: str = DEFAULT) -> tuple[str, list[dict]]:
+    return units(load_segments(project, lang))
 
 
-def build_messages(chosen: list[dict], level: str) -> list[dict]:
+def build_messages(chosen: list[dict], level: str, lang: str = DEFAULT) -> list[dict]:
     lines: list[str] = []
     previous_group = None
     for unit in chosen:
@@ -96,7 +97,7 @@ def build_messages(chosen: list[dict], level: str) -> list[dict]:
         previous_group = unit["group"]
     body = "\n".join(lines)
     if not body.strip():
-        raise NoteError("转写结果里一句有效文本都没有，没法生成笔记。")
+        raise NoteError(t("note.no_text", lang))
     named = "句子" if level == "sentence" else "片段"
     return [
         {"role": "system", "content": SYSTEM_PROMPT.replace("转写行", f"转写{named}")},
@@ -110,11 +111,13 @@ def unwrap_fence(markdown: str) -> str:
     return match.group(1).strip() if match else text
 
 
-def render(markdown: str, chosen: list[dict], level: str = "chunk") -> Note:
+def render(
+    markdown: str, chosen: list[dict], level: str = "chunk", lang: str = DEFAULT
+) -> Note:
     """把模型给的 [seg:N] 换成程序算出的 mm:ss，未知编号一律丢掉。"""
     starts = {unit["id"]: unit["start"] for unit in chosen}
     anchor = "s" if level == "sentence" else "seg"
-    named = "句子" if level == "sentence" else "片段"
+    named = t("unit.sentence" if level == "sentence" else "unit.chunk", lang)
     unknown: list[int] = []
 
     def cite(match: re.Match) -> str:
@@ -129,14 +132,15 @@ def render(markdown: str, chosen: list[dict], level: str = "chunk") -> Note:
     citations = len(CITATION.findall(markdown)) - len(unknown)
     warnings = []
     if unknown:
-        listed = "、".join(str(number) for number in sorted(set(unknown)))
-        warnings.append(f"模型引用了不存在的{named} {listed}，这些引用已删掉，笔记正文保留。")
+        listed = t("list.sep", lang).join(str(number) for number in sorted(set(unknown)))
+        warnings.append(t("note.unknown_ref", lang, unit=named, listed=listed))
     if citations == 0:
-        warnings.append("笔记里没有任何片段引用，这条笔记目前无法溯源，建议重跑或换个模型。")
+        warnings.append(t("note.no_citations", lang))
     return Note("\n".join(lines).strip() + "\n", citations, warnings)
 
 
-def generate(project: Project, provider: LlmProvider, api_key: str) -> Note:
-    level, chosen = load_units(project)
-    reply = llm.chat(provider, api_key, build_messages(chosen, level))
-    return render(unwrap_fence(reply), chosen, level)
+def generate(project: Project, provider: LlmProvider, api_key: str, lang: str = DEFAULT) -> Note:
+    level, chosen = load_units(project, lang)
+    # 提示词固定用中文：笔记正文跟着视频语言走，不跟界面语言走（工单 #8 的验收条件）。
+    reply = llm.chat(provider, api_key, build_messages(chosen, level, lang), lang=lang)
+    return render(unwrap_fence(reply), chosen, level, lang)

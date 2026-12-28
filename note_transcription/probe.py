@@ -8,6 +8,8 @@ import subprocess
 from dataclasses import dataclass
 from pathlib import Path
 
+from .i18n import DEFAULT, t
+
 
 class ProbeError(Exception):
     """文件无法作为视频读取。"""
@@ -33,10 +35,15 @@ def _number(value: object) -> float | None:
     return parsed if parsed > 0 else None
 
 
-def probe(video_path: Path, ffprobe: str | None = None, require_video: bool = True) -> MediaInfo:
+def probe(
+    video_path: Path,
+    ffprobe: str | None = None,
+    require_video: bool = True,
+    lang: str = DEFAULT,
+) -> MediaInfo:
     exe = ffprobe or shutil.which("ffprobe")
     if exe is None:
-        raise ProbeError("找不到 ffprobe。请先安装 ffmpeg，并确认它在 PATH 里。")
+        raise ProbeError(t("probe.no_ffprobe", lang))
 
     command = [
         exe,
@@ -58,25 +65,25 @@ def probe(video_path: Path, ffprobe: str | None = None, require_video: bool = Tr
             check=False,
         )
     except subprocess.TimeoutExpired as exc:
-        raise ProbeError(f"读取 {video_path.name} 超时，ffprobe 超过 120 秒没有返回。") from exc
+        raise ProbeError(t("probe.timeout", lang, name=video_path.name)) from exc
 
     if result.returncode != 0:
-        detail = (result.stderr or "").strip() or f"ffprobe 退出码 {result.returncode}"
-        raise ProbeError(f"{video_path.name} 不是可读取的视频文件：{detail}")
+        detail = (result.stderr or "").strip() or t("probe.exit", lang, code=result.returncode)
+        raise ProbeError(t("probe.unreadable", lang, name=video_path.name, detail=detail))
 
     try:
         payload = json.loads(result.stdout)
     except json.JSONDecodeError as exc:
-        raise ProbeError(f"{video_path.name} 的 ffprobe 输出不是合法 JSON。") from exc
+        raise ProbeError(t("probe.bad_json", lang, name=video_path.name)) from exc
 
     streams = payload.get("streams") or []
     video = next((s for s in streams if s.get("codec_type") == "video"), None)
     audio = next((s for s in streams if s.get("codec_type") == "audio"), None)
     if video is None:
         if require_video:
-            raise ProbeError(f"{video_path.name} 里没有视频轨道，帧记只接受本地视频文件。")
+            raise ProbeError(t("probe.no_video", lang, name=video_path.name))
         if audio is None:
-            raise ProbeError(f"{video_path.name} 里既没有视频轨也没有音频轨。")
+            raise ProbeError(t("probe.no_tracks", lang, name=video_path.name))
 
     fmt = payload.get("format") or {}
     reference = video or audio
