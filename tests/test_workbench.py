@@ -5,7 +5,6 @@ from __future__ import annotations
 import json
 import shutil
 import tempfile
-import threading
 import unittest
 import urllib.error
 import urllib.request
@@ -13,6 +12,7 @@ from pathlib import Path
 
 from note_transcription import workbench
 from note_transcription.storage import Project
+from tests.http_support import start_server, stop_server
 
 PROJECT = "a3b5ecfd27bf"
 NOTE = """Kmi 发布了 3.2flash 模型。
@@ -25,12 +25,6 @@ NOTE = """Kmi 发布了 3.2flash 模型。
 """
 
 
-def stop(server) -> None:
-    # 先 shutdown 再 close：反过来会让 serve_forever 卡在已关闭的套接字上刷报错
-    server.shutdown()
-    server.server_close()
-
-
 class WorkbenchTest(unittest.TestCase):
     def setUp(self) -> None:
         self.tmp = Path(tempfile.mkdtemp(prefix="nt-web-"))
@@ -38,14 +32,9 @@ class WorkbenchTest(unittest.TestCase):
         self.project = Project(self.tmp / "videos" / PROJECT)
         self.video = self.tmp / "讲座.mp4"
         self.materialize(note=NOTE)
-        self.server = workbench.serve(self.tmp, 0)
-        thread = threading.Thread(target=self.server.serve_forever, daemon=True)
-        thread.start()
-        self.addCleanup(self._stop)
+        self.server, self.server_thread = start_server(workbench.serve(self.tmp, 0))
+        self.addCleanup(stop_server, self.server, self.server_thread)
         self.base = f"http://127.0.0.1:{self.server.server_address[1]}"
-
-    def _stop(self) -> None:
-        stop(self.server)
 
     def materialize(
         self,
@@ -106,9 +95,8 @@ class RoutingTest(WorkbenchTest):
         self.assertIn(f"/p/{PROJECT}", body)
 
     def test_serve_starts_in_an_empty_directory_and_offers_the_drop(self):
-        server = workbench.serve(self.tmp / "别的目录", 0)
-        threading.Thread(target=server.serve_forever, daemon=True).start()
-        self.addCleanup(stop, server)
+        server, thread = start_server(workbench.serve(self.tmp / "别的目录", 0))
+        self.addCleanup(stop_server, server, thread)
         url = f"http://127.0.0.1:{server.server_address[1]}/"
         with urllib.request.urlopen(url, timeout=10) as reply:
             body = reply.read().decode("utf-8")

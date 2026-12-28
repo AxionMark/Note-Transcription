@@ -21,6 +21,7 @@ from note_transcription import jobs, workbench
 from note_transcription.cli import main
 from note_transcription.storage import open_project
 from tests.test_transcribe import TEST_KEY, make_video
+from tests.http_support import start_server, stop_server
 
 
 class JobTest(unittest.TestCase):
@@ -32,15 +33,9 @@ class JobTest(unittest.TestCase):
         make_video(self.video, loud=3, quiet=1, rounds=1)
         self.run_cli("import")
         self.project = open_project(self.video, self.tmp)
-        self.server = workbench.serve(self.tmp, 0)
-        threading.Thread(target=self.server.serve_forever, daemon=True).start()
-        self.addCleanup(self._stop)
+        self.server, self.server_thread = start_server(workbench.make_handler(self.tmp))
+        self.addCleanup(stop_server, self.server, self.server_thread)
         self.base = f"http://127.0.0.1:{self.server.server_address[1]}"
-
-    def _stop(self) -> None:
-        # 先 shutdown 再 close：反过来会让 serve_forever 卡在已关闭的套接字上刷报错
-        self.server.shutdown()
-        self.server.server_close()
 
     def run_cli(self, step: str, *extra: str) -> tuple[int, str]:
         out, err = io.StringIO(), io.StringIO()

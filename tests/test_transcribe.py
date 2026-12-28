@@ -15,7 +15,7 @@ import unittest
 from contextlib import redirect_stderr, redirect_stdout
 from dataclasses import replace
 from email.policy import default as email_policy
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from http.server import BaseHTTPRequestHandler
 from pathlib import Path
 from unittest import mock
 
@@ -32,6 +32,7 @@ from note_transcription.transcribe import (
     plan_chunks,
     silence_points,
 )
+from tests.http_support import start_server, stop_server
 
 TEST_KEY = "sk-fake-local-test-key-9876543210"
 
@@ -112,13 +113,6 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(raw)
 
 
-def serve() -> tuple[ThreadingHTTPServer, str]:
-    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
-    server.daemon_threads = True
-    threading.Thread(target=server.serve_forever, daemon=True).start()
-    return server, f"http://127.0.0.1:{server.server_address[1]}/v1"
-
-
 ENCODERS_WITH_LAME = (
     "  A....D libmp3lame           libmp3lame MP3 (MPEG audio layer 3) (codec mp3)\n"
     "  A....D pcm_s16le            PCM signed 16-bit little-endian (codec pcm_s16le)\n"
@@ -169,9 +163,9 @@ class TranscribeTest(unittest.TestCase):
         FAKE = FakeAsr()
         self.tmp = Path(tempfile.mkdtemp(prefix="nt-transcribe-"))
         self.addCleanup(shutil.rmtree, self.tmp, True)
-        self.server, self.base_url = serve()
-        self.addCleanup(self.server.shutdown)
-        self.addCleanup(self.server.server_close)
+        self.server, self.server_thread = start_server(Handler)
+        self.addCleanup(stop_server, self.server, self.server_thread)
+        self.base_url = f"http://127.0.0.1:{self.server.server_address[1]}/v1"
         self.environ = mock.patch.dict(
             "os.environ",
             {"NT_ASR_BASE_URL": self.base_url, "NT_ASR_API_KEY": TEST_KEY},

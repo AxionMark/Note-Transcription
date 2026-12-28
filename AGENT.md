@@ -123,9 +123,15 @@
 
 | 用途 | 命令 |
 | --- | --- |
-| 安装依赖 | 待填 |
-| 跑测试 | 待填 |
-| 启动开发 | 待填 |
-| 构建 | 待填 |
+| 安装 | `python -m pip install .` |
+| 跑测试 | `python -m unittest discover -s tests -v` |
+| 启动工作台 | `nt serve` |
+| 构建/安装校验 | `python -m pip install .` |
 
-未填之前，从 `package.json` / `README` / `Makefile` 里找真实命令，**不要自己发明**。
+如果 `nt` 尚未加入 PATH，用 `python -m note_transcription serve`。
+
+## 7. 规则与 enforcing mechanism
+
+| 规则 | enforcing mechanism |
+| --- | --- |
+| HTTP 测试服务器先 `shutdown()`，再 `server_close()`，并等待服务线程退出 | `tests/http_support.py` 的 `start_server` / `stop_server`，以及 `tests/test_http_support.py` |

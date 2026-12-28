@@ -6,16 +6,16 @@ import io
 import json
 import shutil
 import tempfile
-import threading
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from http.server import BaseHTTPRequestHandler
 from pathlib import Path
 from unittest import mock
 
 from note_transcription.cli import main
 from note_transcription.storage import open_project
 from note_transcription.note import NOTE_FILE
+from tests.http_support import start_server, stop_server
 
 TEST_KEY = "sk-fake-local-test-key-9876543210"
 
@@ -28,9 +28,9 @@ class NoteHarness(unittest.TestCase):
         FAKE = FakeLlm()
         self.tmp = Path(tempfile.mkdtemp(prefix="nt-note-"))
         self.addCleanup(shutil.rmtree, self.tmp, True)
-        self.server, self.base_url = serve()
-        self.addCleanup(self.server.shutdown)
-        self.addCleanup(self.server.server_close)
+        self.server, self.server_thread = start_server(Handler)
+        self.addCleanup(stop_server, self.server, self.server_thread)
+        self.base_url = f"http://127.0.0.1:{self.server.server_address[1]}/v1"
 
         self.video = self.tmp / "讲座.mp4"
         self.video.write_text("占位，note 不需要真的读视频内容", encoding="utf-8")
@@ -125,13 +125,6 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Content-Length", str(len(raw)))
         self.end_headers()
         self.wfile.write(raw)
-
-
-def serve() -> tuple[ThreadingHTTPServer, str]:
-    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
-    thread = threading.Thread(target=server.serve_forever, daemon=True)
-    thread.start()
-    return server, f"http://127.0.0.1:{server.server_address[1]}/v1"
 
 
 class NoteTest(NoteHarness):

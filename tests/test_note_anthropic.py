@@ -7,16 +7,16 @@ import json
 import os
 import shutil
 import tempfile
-import threading
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from http.server import BaseHTTPRequestHandler
 from pathlib import Path
 from unittest import mock
 
 from note_transcription.cli import main
 from note_transcription.note import NOTE_FILE
 from note_transcription.storage import open_project
+from tests.http_support import start_server, stop_server
 
 TEST_KEY = "sk-ant-fake-local-test-key-9876543210"
 
@@ -80,10 +80,8 @@ class AnthropicNoteTest(unittest.TestCase):
         FAKE = FakeAnthropic()
         self.tmp = Path(tempfile.mkdtemp(prefix="nt-note-ant-"))
         self.addCleanup(shutil.rmtree, self.tmp, True)
-        self.server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
-        threading.Thread(target=self.server.serve_forever, daemon=True).start()
-        self.addCleanup(self.server.server_close)
-        self.addCleanup(self.server.shutdown)
+        self.server, self.server_thread = start_server(Handler)
+        self.addCleanup(stop_server, self.server, self.server_thread)
         self.base_url = f"http://127.0.0.1:{self.server.server_address[1]}/v1"
 
         self.video = self.tmp / "讲座.mp4"
