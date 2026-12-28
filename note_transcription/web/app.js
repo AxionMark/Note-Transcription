@@ -17,6 +17,7 @@ const source = document.getElementById("source");
 const lines = document.getElementById("lines");
 const query = document.getElementById("query");
 const hits = document.getElementById("hits");
+const historyQuery = document.getElementById("history-query");
 let units = []; // 原文面板成行的单位：有句级时间就用句子，否则退回片段
 let bySentence = false;
 let rows = {}; // "s7" / "seg3" -> 单位，笔记里的时间标记按这个找落点
@@ -32,6 +33,7 @@ if (id) {
     });
 }
 if (query) query.addEventListener("input", () => render(query.value));
+if (historyQuery) historyQuery.addEventListener("input", () => filterHistory(historyQuery.value));
 document.querySelectorAll("a.stamp").forEach((stamp) => {
   stamp.addEventListener("click", (event) => {
     event.preventDefault();
@@ -256,6 +258,19 @@ async function watch(data) {
 function say(message, failed) {
   up.textContent = message;
   up.className = failed ? "failed" : "";
+}
+
+function filterHistory(term) {
+  const needle = (term || "").trim().toLowerCase();
+  const rows = Array.from(document.querySelectorAll(".list li[data-name]"));
+  let visible = 0;
+  rows.forEach((row) => {
+    const show = !needle || row.textContent.toLowerCase().includes(needle);
+    row.hidden = !show;
+    if (show) visible += 1;
+  });
+  const empty = document.getElementById("history-empty");
+  if (empty) empty.hidden = visible > 0 || rows.length === 0;
 }
 
 // 桌面端才有退出按钮（工单 #9）：令牌是服务端渲染进页面的，数据都在盘上，退出无损

@@ -136,4 +136,6 @@ class WireTest(UploadTest):
         body = self.request("/")[1]
         self.assertIn('id="drop"', body)
         self.assertIn('id="pick"', body)
+        self.assertIn('id="history-query"', body)
+        self.assertIn('data-name="', body)
         self.assertIn("只在本机转码", body)

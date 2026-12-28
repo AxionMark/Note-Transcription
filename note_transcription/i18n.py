@@ -16,6 +16,7 @@ BRAND = "帧记"
 COPY: dict[str, tuple[str, str]] = {
     # ------------------------------------------------------------ 首页
     "index.title": ("我的笔记", "My notes"),
+    "index.search": ("搜索历史笔记", "Search notes"),
     "index.empty": (
         "还没有笔记。把视频拖进上面的框，或点「选择文件」。",
         "No notes yet. Drop a video into the box above, or choose a file.",

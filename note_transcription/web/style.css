@@ -134,6 +134,20 @@ code {
   display: none;
 }
 
+#history-query {
+  width: 100%;
+  margin: 0 0 14px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  padding: 7px 10px;
+  font: inherit;
+}
+
+#history-query:focus-visible {
+  outline: 2px solid var(--link);
+  outline-offset: 1px;
+}
+
 #up {
   display: block;
   margin: -8px 0 18px;

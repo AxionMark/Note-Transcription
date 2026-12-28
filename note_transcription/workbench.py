@@ -430,7 +430,7 @@ def index_html(base_dir: Path, lang: str = i18n.DEFAULT) -> str:
         if summary is None:
             continue
         rows.append(
-            f'<li><a href="/p/{summary["id"]}"><b>{escape(summary["name"])}</b>'
+            f'<li data-name=""><a href="/p/{summary["id"]}"><b>{escape(summary["name"])}</b>'
             f'<span>{summary["duration_text"]}</span>'
             f'<em>{escape(summary["stage"])}</em></a></li>'
         )
@@ -450,7 +450,9 @@ def index_html(base_dir: Path, lang: str = i18n.DEFAULT) -> str:
     return _shell(
         _copy("title.index", lang),
         f'<main class="index"><div class="index-top"><h1>{_copy("index.title", lang)}</h1>'
-        f"{_lang_link(lang)}{_desk_quit(lang)}</div>{_desk_banner(lang)}{drop}{body}</main>",
+        f"{_lang_link(lang)}{_desk_quit(lang)}</div>{_desk_banner(lang)}{drop}"
+        f'<input id="history-query" type="search" placeholder="{_copy("index.search", lang)}" autocomplete="off">'
+        f'<div id="history-empty" class="empty" hidden>{_copy("index.empty", lang)}</div>{body}</main>',
         lang,
     )
 
