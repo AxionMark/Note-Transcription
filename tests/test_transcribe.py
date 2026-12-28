@@ -6,6 +6,7 @@ import array
 import email
 import io
 import json
+import os
 import shutil
 import subprocess
 import tempfile
@@ -402,6 +403,30 @@ class TranscribeTest(unittest.TestCase):
         self.assertEqual(len(FAKE.requests), uploaded)
         self.assertIn("复用缓存 " + str(uploaded), text)
         self.assertIn("新上传 0", text)
+
+    def test_changed_audio_with_same_size_and_mtime_is_uploaded_again(self):
+        video = self.material(rounds=1)
+        audio = open_project(video, self.tmp).root / "audio.wav"
+        code, text = self.cli("transcribe", str(video))
+        self.assertEqual(code, 0, text)
+        uploaded = len(FAKE.requests)
+        self.assertEqual(uploaded, 1)
+
+        before = audio.stat()
+        changed = bytearray(audio.read_bytes())
+        # 改动 PCM 样本的高字节，保留 WAV 文件头、时长和大小。
+        offset = changed.index(b"data") + 8
+        for index in range(offset + 1, len(changed), 2):
+            changed[index] ^= 1
+        audio.write_bytes(changed)
+        os.utime(audio, ns=(before.st_atime_ns, before.st_mtime_ns))
+        after = audio.stat()
+        self.assertEqual((after.st_size, after.st_mtime_ns), (before.st_size, before.st_mtime_ns))
+
+        code, text = self.cli("transcribe", str(video))
+        self.assertEqual(code, 0, text)
+        self.assertIn("复用缓存 0", text)
+        self.assertEqual(len(FAKE.requests), uploaded + 1)
 
     def test_failed_chunk_keeps_progress_and_resumes(self):
         video = self.material()

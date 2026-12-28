@@ -183,9 +183,15 @@ def chunk_bytes(audio: Path, chunk: Chunk, fmt: ChunkFormat) -> bytes:
 
 
 def _signature(provider: Provider, audio: Path, fmt: ChunkFormat) -> str:
-    stat = audio.stat()
-    raw = f"{provider.base_url}|{provider.model}|{fmt.name}|{stat.st_size}|{stat.st_mtime_ns}"
-    return hashlib.sha1(raw.encode("utf-8")).hexdigest()[:16]
+    settings = (provider.base_url, provider.model, fmt.name)
+    digest = hashlib.sha256(repr(settings).encode("utf-8") + b"\0")
+    try:
+        with audio.open("rb") as stream:
+            while block := stream.read(1024 * 1024):
+                digest.update(block)
+    except OSError as exc:
+        raise TranscribeError(f"读取音频以校验转写缓存失败：{exc}") from exc
+    return digest.hexdigest()
 
 
 def _load_cache(project: Project, signature: str, plan: list) -> dict[int, str]:
