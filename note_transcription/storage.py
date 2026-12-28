@@ -9,6 +9,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 
+from . import tools
 from .probe import MediaInfo
 
 SCHEMA_VERSION = 1
@@ -18,13 +19,18 @@ TRANSCRIPT_FILE = "transcript.json"
 VIDEO_SUBDIR = "videos"
 UPLOAD_SUBDIR = "uploads"
 
+DATA_DIR_HELP = (
+    f"数据目录，默认 {os.path.join('~', '.note-transcription')}（可用环境变量 NT_DATA_DIR 覆盖）"
+)
+
 
 def data_dir(override: str | os.PathLike[str] | None = None) -> Path:
     """数据目录固定在仓库之外，见决策记录第 7 节。"""
     chosen = override or os.environ.get(DATA_DIR_ENV)
-    if chosen:
-        return Path(chosen).expanduser().resolve()
-    return Path.home() / ".note-transcription"
+    resolved = Path(chosen).expanduser().resolve() if chosen else Path.home() / ".note-transcription"
+    # 数据目录一旦定下，<数据目录>/tools 就成了 ffmpeg 的候选落点（工单 #9）。
+    tools.set_search_dir(resolved)
+    return resolved
 
 
 def project_id(video_path: Path) -> str:

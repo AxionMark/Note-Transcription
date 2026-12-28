@@ -47,10 +47,11 @@ class DoctorTest(unittest.TestCase):
         self.assertIn("ffmpeg", text)
 
     def test_missing_ffmpeg_is_actionable(self):
-        with mock.patch("note_transcription.doctor.shutil.which", return_value=None):
+        with mock.patch("note_transcription.tools.shutil.which", return_value=None):
             code, text = run_doctor(self.tmp)
         self.assertEqual(code, 1)
-        self.assertIn("不在 PATH 里", text)
+        self.assertIn("PATH 和常见安装目录都没找到", text)
+        self.assertIn("tools 子目录", text)
         self.assertIn("安装 ffmpeg", text)
 
     def test_key_from_env_file_is_masked(self):

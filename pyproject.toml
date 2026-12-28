@@ -7,6 +7,7 @@ dependencies = []
 
 [project.scripts]
 nt = "note_transcription.cli:main"
+nt-desktop = "note_transcription.desktop:main"
 
 [build-system]
 requires = ["setuptools>=68"]

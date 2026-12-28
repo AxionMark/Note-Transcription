@@ -3,17 +3,13 @@
 from __future__ import annotations
 
 import argparse
-import os
 import sys
 import unicodedata
-from . import __version__, pipeline, workbench
+from . import __version__, desktop, pipeline, workbench
 from .doctor import run as run_checks
-from .storage import data_dir
+from .storage import DATA_DIR_HELP, data_dir
 
 
-DATA_DIR_HELP = (
-    f"数据目录，默认 {os.path.join('~', '.note-transcription')}（可用环境变量 NT_DATA_DIR 覆盖）"
-)
 
 
 def _progress_line(message: str) -> None:
@@ -49,6 +45,16 @@ def cmd_serve(args: argparse.Namespace) -> int:
     finally:
         server.server_close()
     return 0
+
+
+def cmd_desktop(args: argparse.Namespace) -> int:
+    """桌面入口交给 desktop.main 守着，参数按命令行原样传下去。"""
+    argv = ["--data-dir", str(data_dir(args.data_dir))]
+    if args.port:
+        argv += ["--port", str(args.port)]
+    if args.no_browser:
+        argv.append("--no-browser")
+    return desktop.main(argv)
 
 
 def cmd_doctor(args: argparse.Namespace) -> int:
@@ -124,6 +130,12 @@ def build_parser() -> argparse.ArgumentParser:
     serve.add_argument("--data-dir", help=DATA_DIR_HELP)
     serve.add_argument("--port", type=int, default=8765, help="监听端口，填 0 让系统分配")
     serve.set_defaults(handler=cmd_serve)
+
+    desktop = sub.add_parser("desktop", help="桌面入口：起本机工作台并打开浏览器，再点一次不会起第二个")
+    desktop.add_argument("--data-dir", help=DATA_DIR_HELP)
+    desktop.add_argument("--port", type=int, default=0, help="监听端口，默认 0 由系统分配")
+    desktop.add_argument("--no-browser", action="store_true", help="只起服务，不打开浏览器")
+    desktop.set_defaults(handler=cmd_desktop)
     return parser
 
 

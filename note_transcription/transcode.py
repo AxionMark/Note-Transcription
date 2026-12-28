@@ -4,12 +4,12 @@ from __future__ import annotations
 
 import os
 import re
-import shutil
 import subprocess
 import time
 from dataclasses import dataclass
 from pathlib import Path
 
+from . import tools
 from .i18n import DEFAULT, t
 from .probe import MediaInfo, ProbeError, probe
 from .storage import now_stamp
@@ -34,7 +34,7 @@ class Prepared:
 
 def list_encoders() -> str:
     """当前 ffmpeg 构建的编码器清单，找不到或问不出 ffmpeg 时返回空串。"""
-    exe = shutil.which("ffmpeg")
+    exe = tools.which("ffmpeg")
     if exe is None:
         return ""
     try:
@@ -57,7 +57,7 @@ def encoder_available(encoders: str, name: str) -> bool:
 
 
 def _run_ffmpeg(args: list[str], lang: str = DEFAULT) -> None:
-    exe = shutil.which("ffmpeg")
+    exe = tools.which("ffmpeg")
     if exe is None:
         raise TranscodeError(t("tc.no_ffmpeg", lang))
     command = [exe, "-hide_banner", "-nostdin", "-loglevel", "error", "-y", *args]

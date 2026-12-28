@@ -3,12 +3,12 @@
 from __future__ import annotations
 
 import platform
-import shutil
 import subprocess
 import sys
 from dataclasses import dataclass
 from pathlib import Path
 
+from . import tools
 from .config import Provider, describe_key, describe_key_search, find_api_key, load_provider
 from .transcode import encoder_available, list_encoders
 from .transcribe import chunk_format
@@ -61,15 +61,21 @@ def _check_python() -> Check:
 
 
 def _check_binary(tool: str) -> Check:
-    exe = shutil.which(tool)
+    exe = tools.which(tool)
     if exe is None:
-        return Check(tool, False, "不在 PATH 里", "安装 ffmpeg 后重开终端，确认 ffmpeg -version 能跑。")
+        return Check(
+            tool,
+            False,
+            "PATH 和常见安装目录都没找到",
+            "安装 ffmpeg 后重开终端，确认 ffmpeg -version 能跑；"
+            "不想改 PATH 就把 ffmpeg.exe 和 ffprobe.exe 放进数据目录的 tools 子目录。",
+        )
     raw = _text([exe, "-version"], timeout=15)
     return Check(tool, True, f"{_version(raw)}  {exe}")
 
 
 def _check_encoders() -> list[Check]:
-    exe = shutil.which("ffmpeg")
+    exe = tools.which("ffmpeg")
     if exe is None:
         return [Check("编码器", False, "ffmpeg 缺失，跳过检查", "先装 ffmpeg。")]
     encoders = list_encoders()

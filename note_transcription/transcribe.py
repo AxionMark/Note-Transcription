@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import hashlib
 import re
-import shutil
 import subprocess
 import threading
 import time
@@ -12,7 +11,7 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
-from . import align, asr
+from . import align, asr, tools
 from .align import number_sentences
 from .config import Provider
 from .i18n import DEFAULT, t
@@ -104,7 +103,7 @@ class Plan:
 
 
 def _ffmpeg_exe(lang: str = DEFAULT) -> str:
-    exe = shutil.which("ffmpeg")
+    exe = tools.which("ffmpeg")
     if exe is None:
         raise TranscribeError(t("tr.no_ffmpeg", lang))
     return exe

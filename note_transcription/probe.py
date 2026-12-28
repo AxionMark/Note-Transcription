@@ -3,11 +3,11 @@
 from __future__ import annotations
 
 import json
-import shutil
 import subprocess
 from dataclasses import dataclass
 from pathlib import Path
 
+from . import tools
 from .i18n import DEFAULT, t
 
 
@@ -41,7 +41,7 @@ def probe(
     require_video: bool = True,
     lang: str = DEFAULT,
 ) -> MediaInfo:
-    exe = ffprobe or shutil.which("ffprobe")
+    exe = ffprobe or tools.which("ffprobe")
     if exe is None:
         raise ProbeError(t("probe.no_ffprobe", lang))
 

@@ -258,6 +258,26 @@ function say(message, failed) {
   up.className = failed ? "failed" : "";
 }
 
+// 桌面端才有退出按钮（工单 #9）：令牌是服务端渲染进页面的，数据都在盘上，退出无损
+const quitButton = document.getElementById("quit");
+if (quitButton) quitButton.addEventListener("click", quit);
+
+async function quit() {
+  quitButton.disabled = true;
+  quitButton.textContent = t("js.quitting");
+  let stopped = true;
+  try {
+    const reply = await fetch("/quit", {
+      method: "POST",
+      headers: {"X-NT-Token": (window.NT && window.NT.quit) || ""},
+    });
+    stopped = reply.ok;
+  } catch (error) {
+    stopped = true; // 服务已经停了，连接被掐断算成功
+  }
+  if (up) say(t(stopped ? "js.quit_done" : "js.quit_failed"), !stopped);
+}
+
 function plain(value) {
   const node = document.createElement("span");
   node.textContent = value == null ? "" : String(value);

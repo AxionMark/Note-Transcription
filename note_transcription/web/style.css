@@ -58,6 +58,44 @@ code {
   opacity: 1;
 }
 
+/* 桌面端首页右上角的退出，视觉上跟语言切换平级但更弱 */
+.index-top .quit {
+  border: 1px solid var(--line);
+  background: #fff;
+  border-radius: 6px;
+  padding: 3px 9px;
+  font: inherit;
+  font-size: 12px;
+  color: var(--muted);
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.index-top .quit:hover:not(:disabled) {
+  border-color: #b91c1c;
+  color: #b91c1c;
+}
+
+.index-top .quit:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.warn {
+  margin: 0 0 16px;
+  border: 1px solid #f0c9a8;
+  border-left: 3px solid #b45309;
+  background: #fff8f1;
+  border-radius: 8px;
+  padding: 10px 12px;
+  color: #7c2d12;
+  font-size: 13px;
+}
+
+.warn code {
+  background: #fff;
+}
+
 .list {
   list-style: none;
   margin: 0;

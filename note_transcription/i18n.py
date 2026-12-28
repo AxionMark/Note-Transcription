@@ -125,6 +125,7 @@ COPY: dict[str, tuple[str, str]] = {
     ),
     "err.read_fail": ("读取失败：{exc}", "Reading failed: {exc}"),
     "err.no_job": ("没有这个任务，可能已经结束了。", "No such job; it may have finished."),
+    "err.bad_token": ("退出令牌不对，没退出。", "That quit token doesn't match; nothing was stopped."),
     # ------------------------------------------------------------ 后台任务
     "job.queued": ("排队中", "Queued"),
     "job.running": ("运行中", "Running"),
@@ -467,6 +468,18 @@ COPY: dict[str, tuple[str, str]] = {
     "js.hits": ("命中 {found} / {total} {unit}", "{found} / {total} {unit} matched"),
     "js.hits_sentence": ("句", "sentences"),
     "js.hits_chunk": ("段", "chunks"),
+    # ------------------------------------------------------------ 桌面端
+    "desk.quit": ("退出桌面应用", "Quit the desktop app"),
+    "desk.no_ffmpeg": (
+        "没找到 ffmpeg，转码和转写跑不了。装一次（<code>winget install Gyan.FFmpeg</code>），"
+        "或者把 ffmpeg.exe 和 ffprobe.exe 放进 <code>{dir}</code>，然后刷新这一页。",
+        "ffmpeg isn't installed, so transcoding and transcription can't run. Install it once "
+        "(<code>winget install Gyan.FFmpeg</code>), or drop ffmpeg.exe and ffprobe.exe into "
+        "<code>{dir}</code> and reload this page.",
+    ),
+    "js.quitting": ("正在退出…", "Stopping…"),
+    "js.quit_done": ("本地服务已退出，可以关掉这个标签页了。", "The local server has stopped. You can close this tab."),
+    "js.quit_failed": ("退出没成功，从任务管理器结束帧记。", "Couldn't stop it. End 帧记 in Task Manager."),
 }
 
 

@@ -10,13 +10,14 @@ import json
 import os
 import re
 import shutil
+import threading
 import urllib.parse
 import uuid
 from html import escape
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-from . import i18n, jobs
+from . import i18n, jobs, tools
 from .note import NOTE_FILE, format_clock
 from .storage import TRANSCRIPT_FILE, UPLOAD_SUBDIR, VIDEO_SUBDIR, Project, list_projects, project_id
 
@@ -68,7 +69,10 @@ def cookie_value(headers, name: str) -> str | None:
 
 def serve(base_dir: Path, port: int, host: str = "127.0.0.1") -> ThreadingHTTPServer:
     """建好服务但不自己跑：命令行直接 serve_forever，测试另起线程。"""
-    return ThreadingHTTPServer((host, port), make_handler(base_dir))
+    server = ThreadingHTTPServer((host, port), make_handler(base_dir))
+    # 浏览器会留着 keep-alive 连接；不设守护线程的话，停服务之后进程还吊着不走。
+    server.daemon_threads = True
+    return server
 
 
 def make_handler(base_dir: Path) -> type[BaseHTTPRequestHandler]:
@@ -82,6 +86,9 @@ def make_handler(base_dir: Path) -> type[BaseHTTPRequestHandler]:
 
 
 REGISTRY = jobs.Registry()
+
+# 桌面入口启动后挂上的一次会话（工单 #9）。为 None 时页面没有退出按钮。
+DESKTOP = None
 
 
 class WorkbenchHandler(BaseHTTPRequestHandler):
@@ -111,6 +118,8 @@ class WorkbenchHandler(BaseHTTPRequestHandler):
         parts = [urllib.parse.unquote(p) for p in urllib.parse.urlparse(self.path).path.strip("/").split("/")]
         if parts == ["upload"]:
             return self._upload()
+        if parts == ["quit"]:
+            return self._quit()
         if len(parts) != 2:
             return self._text(404, self._copy("err.route"))
         if parts[0] == "save":
@@ -310,6 +319,18 @@ class WorkbenchHandler(BaseHTTPRequestHandler):
             return f"/p/{parts[2]}"
         return "/"
 
+    def _quit(self) -> None:
+        """桌面端的退出按钮。令牌只由本机页面带上来：自定义头要先过 CORS 预检，
+        别的网站发不出这个请求，服务又只监听 127.0.0.1。"""
+        session = DESKTOP
+        if session is None:
+            return self._text(404, self._copy("err.route"))
+        if (self.headers.get("X-NT-Token") or "") != session.token:
+            return self._text(403, self._copy("err.bad_token"))
+        # 先回话再停服务：shutdown() 会等 serve_forever 让出，卡在处理函数里就停不下来。
+        self._text(202, self._copy("js.quitting"))
+        threading.Thread(target=session.request_stop, daemon=True).start()
+
     def _project(self, pid: str) -> Project | None:
         if not PROJECT_ID.match(pid):
             return None
@@ -429,9 +450,24 @@ def index_html(base_dir: Path, lang: str = i18n.DEFAULT) -> str:
     return _shell(
         _copy("title.index", lang),
         f'<main class="index"><div class="index-top"><h1>{_copy("index.title", lang)}</h1>'
-        f"{_lang_link(lang)}</div>{drop}{body}</main>",
+        f"{_lang_link(lang)}{_desk_quit(lang)}</div>{_desk_banner(lang)}{drop}{body}</main>",
         lang,
     )
+
+
+def _desk_quit(lang: str) -> str:
+    """只有桌面入口起的服务才有退出按钮，`nt serve` 那扇还是靠 Ctrl + C。"""
+    if DESKTOP is None:
+        return ""
+    return f'<button type="button" class="quit" id="quit">{_copy("desk.quit", lang)}</button>'
+
+
+def _desk_banner(lang: str) -> str:
+    """桌面用户不会去跑 doctor，ffmpeg 缺失得在页面上说清楚放哪儿。"""
+    if DESKTOP is None or tools.which("ffmpeg"):
+        return ""
+    folder = escape(str(Path(DESKTOP.base_dir) / tools.TOOL_SUBDIR))
+    return f'<p class="warn">{_copy("desk.no_ffmpeg", lang, dir=folder)}</p>'
 
 
 def page_html(project: Project, lang: str = i18n.DEFAULT) -> str:
@@ -628,7 +664,11 @@ def _lang_link(lang: str) -> str:
 
 def _shell(title: str, body: str, lang: str = i18n.DEFAULT) -> str:
     chosen = i18n.resolve(lang)
-    boot = json.dumps({"lang": chosen, "copy": i18n.client_copy(chosen)}, ensure_ascii=False)
+    data = {"lang": chosen, "copy": i18n.client_copy(chosen)}
+    if DESKTOP is not None:
+        # 退出令牌只交给本机页面：服务只听 127.0.0.1，别的网站读不到这段脚本。
+        data["quit"] = DESKTOP.token
+    boot = json.dumps(data, ensure_ascii=False)
     return (
         f'<!doctype html><html lang="{ATTRS[chosen]}"><head><meta charset="utf-8">'
         '<meta name="viewport" content="width=device-width,initial-scale=1">'
