@@ -1,0 +1,372 @@
+"""nt transcribe 的验收测试：切片计划、真实上传、断点续传、报错信息。"""
+
+from __future__ import annotations
+
+import array
+import email
+import io
+import json
+import shutil
+import subprocess
+import tempfile
+import threading
+import unittest
+from contextlib import redirect_stderr, redirect_stdout
+from dataclasses import replace
+from email.policy import default as email_policy
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from unittest import mock
+
+from note_transcription import asr
+from note_transcription.asr import AsrError
+from note_transcription.cli import main
+from note_transcription.config import DEFAULT_PROVIDER
+from note_transcription.storage import open_project
+from note_transcription.transcribe import Chunk, chunk_bytes, plan_chunks, silence_points
+
+TEST_KEY = "sk-fake-local-test-key-9876543210"
+
+
+class FakeAsr:
+    """记录每次上传，按脚本返回结果或错误状态。"""
+
+    def __init__(self) -> None:
+        self.requests: list[dict] = []
+        self.fail_from: int | None = None
+        self.active = 0
+        self.peak = 0
+        self.lock = threading.Lock()
+
+    def arrive(self) -> int:
+        with self.lock:
+            self.active += 1
+            self.peak = max(self.peak, self.active)
+            return len(self.requests)
+
+    def leave(self) -> None:
+        with self.lock:
+            self.active -= 1
+
+
+FAKE = FakeAsr()
+
+
+class Handler(BaseHTTPRequestHandler):
+    protocol_version = "HTTP/1.1"
+
+    def log_message(self, *args) -> None:
+        pass
+
+    def do_POST(self) -> None:  # noqa: N802 - 方法名由 BaseHTTPRequestHandler 规定
+        body = self.rfile.read(int(self.headers["Content-Length"]))
+        head = f"Content-Type: {self.headers['Content-Type']}\r\n\r\n".encode()
+        message = email.message_from_bytes(head + body, policy=email_policy)
+
+        def field(name: str):
+            for part in message.iter_parts():
+                if part.get_param("name", header="content-disposition") == name:
+                    return part
+            return None
+
+        fields = {"model": field("model"), "file": field("file")}
+        if fields["model"] is None or fields["file"] is None:
+            self._respond(400, {"message": "缺少 model 或 file 字段"})
+            return
+        FAKE.arrive()
+        try:
+            FAKE.requests.append(
+                {
+                    "path": self.path,
+                    "auth": self.headers.get("Authorization"),
+                    "model": fields["model"].get_content().strip(),
+                    "filename": fields["file"].get_param("filename", header="content-disposition"),
+                    "audio": fields["file"].get_content(),
+                }
+            )
+            index = len(FAKE.requests)
+            threading.Event().wait(0.15)
+            if FAKE.fail_from is not None and index >= FAKE.fail_from:
+                self._respond(503, {"message": "模拟限流故障"})
+                return
+            self._respond(200, {"text": f"第{index}段 转写结果"})
+        finally:
+            FAKE.leave()
+
+    def _respond(self, status: int, payload: dict) -> None:
+        raw = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(raw)))
+        self.end_headers()
+        self.wfile.write(raw)
+
+
+def serve() -> tuple[ThreadingHTTPServer, str]:
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    server.daemon_threads = True
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    return server, f"http://127.0.0.1:{server.server_address[1]}/v1"
+
+
+def ffmpeg(*args: str) -> None:
+    subprocess.run([shutil.which("ffmpeg"), "-hide_banner", "-nostdin", "-loglevel", "error", *args], check=True, capture_output=True)
+
+
+def pcm_samples(wav_bytes: bytes) -> array.array:
+    """跳过 wav 头部和元数据块，直接读采样。"""
+    offset = wav_bytes.find(b"data")
+    if offset < 0:
+        raise AssertionError("拿到的不是带 data 块的 wav")
+    samples = array.array("h")
+    samples.frombytes(wav_bytes[offset + 8:])
+    return samples
+
+
+def make_video(target: Path, loud: int, quiet: int, rounds: int) -> None:
+    """交替生成说话段和静音段，配上视频轨，做成真实素材。"""
+    sources: list[str] = []
+    for _ in range(rounds):
+        sources += [f"sine=frequency=520:duration={loud}", f"aevalsrc=0:s=16000:d={quiet}"]
+    flags: list[str] = []
+    for source in sources:
+        flags += ["-f", "lavfi", "-i", source]
+    joined = "".join(f"[{i}:a]" for i in range(len(sources)))
+    wav = target.with_suffix(".wav")
+    ffmpeg(*flags, "-filter_complex", f"{joined}concat=n={len(sources)}:v=0:a=1",
+           "-ac", "1", "-ar", "16000", "-c:a", "pcm_s16le", str(wav))
+    ffmpeg("-f", "lavfi", "-i", f"testsrc=size=320x240:rate=10:duration={len(sources) // 2 * (loud + quiet)}",
+           "-i", str(wav), "-c:v", "libx264", "-preset", "veryfast", "-pix_fmt", "yuv420p",
+           "-c:a", "aac", "-shortest", str(target))
+
+
+class TranscribeTest(unittest.TestCase):
+    def setUp(self) -> None:
+        global FAKE
+        FAKE = FakeAsr()
+        self.tmp = Path(tempfile.mkdtemp(prefix="nt-transcribe-"))
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+        self.server, self.base_url = serve()
+        self.addCleanup(self.server.shutdown)
+        self.environ = mock.patch.dict(
+            "os.environ",
+            {"NT_ASR_BASE_URL": self.base_url, "NT_ASR_API_KEY": TEST_KEY},
+            clear=False,
+        )
+        self.environ.start()
+        self.addCleanup(self.environ.stop)
+        cwd_patch = mock.patch("note_transcription.config.Path.cwd", return_value=self.tmp / "空目录")
+        cwd_patch.start()
+        self.addCleanup(cwd_patch.stop)
+        # 失败重试不该真的等退避时间；单线程让上传顺序和片段顺序一致，断言才靠得住。
+        sleeping = mock.patch("note_transcription.asr.time.sleep")
+        sleeping.start()
+        self.addCleanup(sleeping.stop)
+        workers = mock.patch("note_transcription.transcribe.MAX_WORKERS", 1)
+        workers.start()
+        self.addCleanup(workers.stop)
+
+    def cli(self, *args: str) -> tuple[int, str]:
+        out, err = io.StringIO(), io.StringIO()
+        with redirect_stdout(out), redirect_stderr(err):
+            code = main([*args, "--data-dir", str(self.tmp)])
+        return code, out.getvalue() + err.getvalue()
+
+    def material(self, loud: int = 6, quiet: int = 2, rounds: int = 3) -> Path:
+        video = self.tmp / "素材.mp4"
+        make_video(video, loud, quiet, rounds)
+        code, text = self.cli("import", str(video))
+        self.assertEqual(code, 0, text)
+        code, text = self.cli("prepare", str(video))
+        self.assertEqual(code, 0, text)
+        return video
+
+    def test_plan_cuts_at_silence_and_stays_contiguous(self):
+        chunks = plan_chunks(44.0, [10.5, 21.5, 32.5, 43.5], 3600.0)
+        self.assertGreater(len(chunks), 1)
+        self.assertEqual(chunks[0].start, 0.0)
+        self.assertEqual(chunks[-1].end, 44.0)
+        self.assertAlmostEqual(chunks[0].end, 21.5, places=1)
+        for previous, current in zip(chunks, chunks[1:]):
+            self.assertEqual(previous.end, current.start)
+            self.assertGreaterEqual(current.duration, 8.0)
+
+    def test_plan_without_silence_uses_fixed_step(self):
+        chunks = plan_chunks(90.0, [], 3600.0)
+        self.assertEqual([chunk.end for chunk in chunks], [25.0, 50.0, 75.0, 90.0])
+
+    def test_plan_respects_provider_second_cap(self):
+        chunks = plan_chunks(120.0, [], 30.0)
+        self.assertTrue(all(chunk.duration <= 30.0 for chunk in chunks))
+
+    def test_uploads_run_concurrently(self):
+        video = self.material(loud=6, quiet=2, rounds=6)
+        with mock.patch("note_transcription.transcribe.MAX_WORKERS", 4):
+            code, text = self.cli("transcribe", str(video))
+        self.assertEqual(code, 0, text)
+        transcript = json.loads(
+            (open_project(video, self.tmp).root / "transcript.json").read_text(encoding="utf-8")
+        )
+        self.assertGreaterEqual(len(transcript["segments"]), 3)
+        self.assertEqual(len(FAKE.requests), len(transcript["segments"]))
+        self.assertEqual(
+            sorted(segment["text"] for segment in transcript["segments"]),
+            sorted(f"第{index}段 转写结果" for index in range(1, len(FAKE.requests) + 1)),
+        )
+        self.assertGreaterEqual(FAKE.peak, 2, "并发上传没有真的并发")
+
+    def test_chunk_seek_lands_at_the_right_time(self):
+        # 前 10 秒有声、后 10 秒静音，取错位置的话时间戳会整体偏移。
+        wav = self.tmp / "分段.wav"
+        ffmpeg(
+            "-f", "lavfi", "-i", "sine=frequency=700:duration=10",
+            "-f", "lavfi", "-i", "aevalsrc=0:s=16000:d=10",
+            "-filter_complex", "[0:a][1:a]concat=n=2:v=0:a=1",
+            "-ac", "1", "-ar", "16000", "-c:a", "pcm_s16le", str(wav),
+        )
+        loud = pcm_samples(chunk_bytes(wav, Chunk(1, 2.0, 7.0)))
+        quiet = pcm_samples(chunk_bytes(wav, Chunk(2, 11.0, 16.0)))
+        self.assertEqual(len(loud), 5 * 16000)
+        self.assertGreater(max(abs(sample) for sample in loud), 2000)
+        self.assertLess(max(abs(sample) for sample in quiet), 8)
+
+    def test_non_ascii_key_fails_with_a_clear_message(self):
+        provider = replace(DEFAULT_PROVIDER, base_url=self.base_url)
+        with self.assertRaises(AsrError) as caught:
+            asr.transcribe(
+                provider,
+                "本地写法的密钥",
+                b"RIFFfake-wav",
+                timeout=5,
+                attempts=3,
+                sleep=lambda _seconds: None,
+            )
+        self.assertIn("装不下", str(caught.exception))
+        self.assertEqual(FAKE.requests, [])
+
+    def test_silence_points_land_inside_the_gaps(self):
+        video = self.material(loud=6, quiet=2, rounds=2)
+        audio = open_project(video, self.tmp).root / "audio.wav"
+        points = silence_points(audio)
+        self.assertTrue(points, "静音扫描没找到任何切点")
+        self.assertTrue(all(0.0 < point < 16.0 for point in points))
+        for expected in (7.0, 15.0):
+            self.assertTrue(
+                any(abs(point - expected) < 0.8 for point in points),
+                f"切点应落在 {expected} 秒附近的静音里，实际是 {points}",
+            )
+
+    def test_silence_scanned_once_per_run(self):
+        video = self.material(loud=6, quiet=2, rounds=3)
+        with mock.patch("note_transcription.transcribe.silence_points", wraps=silence_points) as spy:
+            code, text = self.cli("transcribe", str(video))
+        self.assertEqual(code, 0, text)
+        self.assertEqual(spy.call_count, 1, "静音扫描很慢，一次转写只能跑一遍")
+
+    def test_dry_run_uploads_nothing(self):
+        video = self.material()
+        code, text = self.cli("transcribe", str(video), "--dry-run")
+        self.assertEqual(code, 0, text)
+        self.assertIn("只出计划，没有联网", text)
+        self.assertIn("静音点优先", text)
+        self.assertIn(f"上传到    {self.base_url}/audio/transcriptions", text)
+        self.assertIn(self.base_url, text)
+        self.assertIn("自定义服务", text)
+        self.assertEqual(FAKE.requests, [])
+        self.assertFalse((self.tmp / "videos" / open_project(video, self.tmp).root.name / "transcript.json").exists())
+
+    def test_transcribe_writes_transcript_and_reuses_cache(self):
+        video = self.material()
+        project = open_project(video, self.tmp)
+        code, text = self.cli("transcribe", str(video))
+        self.assertEqual(code, 0, text)
+        self.assertIn("已转写 素材.mp4", text)
+
+        transcript = json.loads((project.root / "transcript.json").read_text(encoding="utf-8"))
+        segments = transcript["segments"]
+        self.assertEqual(len(segments), len(FAKE.requests))
+        self.assertGreater(len(segments), 1)
+        self.assertEqual(FAKE.requests[0]["auth"], f"Bearer {TEST_KEY}")
+        self.assertEqual(FAKE.requests[0]["path"], "/v1/audio/transcriptions")
+        self.assertEqual(FAKE.requests[0]["model"], DEFAULT_PROVIDER.model)
+        self.assertEqual(FAKE.requests[0]["filename"], "chunk.wav")
+        self.assertEqual(segments[0]["text"], "第1段 转写结果")
+        self.assertEqual(segments[0]["index"], 1)
+        self.assertEqual(segments[-1]["end"], transcript["audio"]["duration_seconds"])
+        self.assertEqual(transcript["provider"]["base_url"], self.base_url)
+        for segment in segments:
+            expected = int(segment["duration"] * 32000)
+            received = len(FAKE.requests[segment["index"] - 1]["audio"])
+            self.assertAlmostEqual(received, expected, delta=expected * 0.05 + 4000)
+
+        record = project.read_source()
+        self.assertEqual(record["artifacts"]["transcript"]["file"], "transcript.json")
+        self.assertEqual(record["artifacts"]["transcript"]["segments"], len(segments))
+        self.assertNotIn(TEST_KEY, json.dumps(record, ensure_ascii=False))
+        self.assertNotIn(TEST_KEY, text)
+
+        uploaded = len(FAKE.requests)
+        code, text = self.cli("transcribe", str(video))
+        self.assertEqual(code, 0, text)
+        self.assertEqual(len(FAKE.requests), uploaded)
+        self.assertIn("复用缓存 " + str(uploaded), text)
+        self.assertIn("新上传 0", text)
+
+    def test_failed_chunk_keeps_progress_and_resumes(self):
+        video = self.material()
+        project = open_project(video, self.tmp)
+        FAKE.fail_from = 2
+        code, text = self.cli("transcribe", str(video))
+        self.assertEqual(code, 2)
+        self.assertIn("重跑会接着这里继续", text)
+        self.assertIn("模拟限流故障", text)
+        self.assertFalse((project.root / "transcript.json").exists())
+
+        cached = json.loads((project.root / ".transcribe-cache.json").read_text(encoding="utf-8"))
+        self.assertEqual(len(cached["chunks"]), 1)
+        requests_after_failure = len(FAKE.requests)
+
+        FAKE.fail_from = None
+        code, text = self.cli("transcribe", str(video))
+        self.assertEqual(code, 0, text)
+        transcript = json.loads((project.root / "transcript.json").read_text(encoding="utf-8"))
+        self.assertIn("复用缓存 1", text)
+        self.assertEqual(len(transcript["segments"]) - 1, len(FAKE.requests) - requests_after_failure)
+        self.assertEqual([segment["index"] for segment in transcript["segments"]],
+                         list(range(1, len(transcript["segments"]) + 1)))
+
+    def test_repeated_server_failure_is_reported_without_leaking_key(self):
+        video = self.material(loud=6, quiet=2, rounds=1)
+        FAKE.fail_from = 1
+        code, text = self.cli("transcribe", str(video))
+        self.assertEqual(code, 2)
+        self.assertIn("重试 3 次仍失败", text)
+        self.assertIn("模拟限流故障", text)
+        self.assertNotIn(TEST_KEY, text)
+        self.assertEqual(len(FAKE.requests), 3)
+
+    def test_transcribe_before_prepare_says_what_to_run(self):
+        video = self.tmp / "未转码.mp4"
+        make_video(video, loud=4, quiet=1, rounds=1)
+        code, text = self.cli("import", str(video))
+        self.assertEqual(code, 0, text)
+        code, text = self.cli("transcribe", str(video))
+        self.assertEqual(code, 2)
+        self.assertIn("nt prepare", text)
+        self.assertEqual(FAKE.requests, [])
+
+    def test_missing_key_fails_before_any_slow_work(self):
+        video = self.material(loud=6, quiet=2, rounds=2)
+        import os
+
+        os.environ.pop("NT_ASR_API_KEY", None)
+        with mock.patch("note_transcription.transcribe.silence_points", wraps=silence_points) as spy:
+            code, text = self.cli("transcribe", str(video))
+        self.assertEqual(code, 2)
+        self.assertIn("没找到转写用的 API key", text)
+        self.assertEqual(spy.call_count, 0, "缺 key 时不该先跑一遍静音扫描")
+        self.assertEqual(FAKE.requests, [])
+
+
+if __name__ == "__main__":
+    unittest.main()

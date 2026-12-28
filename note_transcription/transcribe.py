@@ -1,0 +1,256 @@
+"""切片 → 并发上传 → 按偏移合并成 transcript.json（决策记录第 4 节）。"""
+
+from __future__ import annotations
+
+import hashlib
+import re
+import shutil
+import subprocess
+import threading
+import time
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import asdict, dataclass
+from pathlib import Path
+
+from . import asr
+from .config import Provider
+from .probe import probe
+from .storage import TRANSCRIPT_FILE, Project, now_stamp
+from .transcode import AUDIO_FILE, SAMPLE_RATE
+
+CACHE_FILE = ".transcribe-cache.json"
+TARGET_SECONDS = 25.0
+MIN_CHUNK_SECONDS = 8.0
+TAIL_SECONDS = 2.0
+SILENCE_DB = -35.0
+SILENCE_MIN_HOLD = 0.25
+MAX_WORKERS = 4
+BYTES_PER_SECOND = SAMPLE_RATE * 2
+
+
+class TranscribeError(Exception):
+    """ffmpeg 缺失、切片失败或服务商不可用。"""
+
+
+@dataclass(frozen=True)
+class Chunk:
+    index: int
+    start: float
+    end: float
+
+    @property
+    def duration(self) -> float:
+        return round(self.end - self.start, 3)
+
+
+@dataclass
+class Stats:
+    total: int = 0
+    uploaded: int = 0
+    cached: int = 0
+    empty: int = 0
+    bytes_sent: int = 0
+    elapsed_seconds: float = 0.0
+
+
+@dataclass
+class Result:
+    segments: list
+    stats: Stats
+
+
+def _ffmpeg_exe() -> str:
+    exe = shutil.which("ffmpeg")
+    if exe is None:
+        raise TranscribeError("找不到 ffmpeg。请先运行 nt doctor 看怎么装。")
+    return exe
+
+
+def silence_points(audio: Path) -> list[float]:
+    """静音区间的中点，切在这里不会掐断说话。"""
+    result = subprocess.run(
+        [
+            _ffmpeg_exe(), "-hide_banner", "-nostdin", "-loglevel", "info",
+            "-i", str(audio),
+            "-af", f"silencedetect=noise={SILENCE_DB}dB:d={SILENCE_MIN_HOLD}",
+            "-f", "null", "-",
+        ],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        check=False,
+    )
+    def numbers(pattern: str) -> list[float]:
+        return [float(match) for match in re.findall(pattern, result.stderr or "")]
+
+    starts = numbers(r"silence_start:\s*(-?[\d.]+)")
+    ends = numbers(r"silence_end:\s*(-?[\d.]+)")
+    return sorted({round((start + end) / 2, 3) for start, end in zip(starts, ends)})
+
+
+def _pick_cut(points: list[float], want: float, floor: float, ceiling: float) -> float:
+    inside = [point for point in points if floor <= point <= ceiling]
+    if not inside:
+        return round(min(want, ceiling), 3)
+    return round(min(inside, key=lambda point: abs(point - want)), 3)
+
+
+def plan_chunks(duration: float, points: list[float], max_seconds: float) -> list[Chunk]:
+    """按 TARGET_SECONDS 规划切点，同时不越过服务商单次上限。"""
+    if duration <= 0:
+        raise TranscribeError("音频时长读不出来，先重跑 nt prepare。")
+    duration = round(duration, 3)
+    chunks: list[Chunk] = []
+    cursor = 0.0
+    while True:
+        ceiling = min(cursor + max_seconds, duration - TAIL_SECONDS)
+        if ceiling <= cursor + MIN_CHUNK_SECONDS:
+            chunks.append(Chunk(len(chunks) + 1, round(cursor, 3), duration))
+            break
+        want = min(cursor + TARGET_SECONDS, ceiling)
+        cut = _pick_cut(points, want, cursor + MIN_CHUNK_SECONDS, ceiling)
+        if duration - cut < MIN_CHUNK_SECONDS:
+            chunks.append(Chunk(len(chunks) + 1, cursor, duration))
+            break
+        chunks.append(Chunk(len(chunks) + 1, round(cursor, 3), cut))
+        cursor = cut
+    return chunks
+
+
+def chunk_bytes(audio: Path, chunk: Chunk) -> bytes:
+    """把一段音频取成 wav 字节，不落临时文件。"""
+    result = subprocess.run(
+        [
+            _ffmpeg_exe(), "-hide_banner", "-nostdin", "-loglevel", "error", "-y",
+            "-ss", f"{chunk.start:.3f}", "-t", f"{chunk.duration:.3f}", "-i", str(audio),
+            "-vn", "-sn", "-dn", "-ac", "1", "-ar", str(SAMPLE_RATE),
+            "-c:a", "pcm_s16le", "-f", "wav", "pipe:1",
+        ],
+        capture_output=True,
+        check=False,
+    )
+    if result.returncode != 0:
+        detail = (result.stderr or b"").decode("utf-8", "replace").strip()
+        raise TranscribeError(f"切第 {chunk.index} 段失败：{detail or f'ffmpeg 退出码 {result.returncode}'}")
+    if not result.stdout:
+        raise TranscribeError(f"切第 {chunk.index} 段拿到 0 字节。")
+    return result.stdout
+
+
+def _signature(provider: Provider, audio: Path) -> str:
+    stat = audio.stat()
+    raw = f"{provider.base_url}|{provider.model}|{stat.st_size}|{stat.st_mtime_ns}"
+    return hashlib.sha1(raw.encode("utf-8")).hexdigest()[:16]
+
+
+def _load_cache(project: Project, signature: str, plan: list) -> dict[int, str]:
+    cache = project.read_json(CACHE_FILE)
+    if not cache or cache.get("signature") != signature or cache.get("plan") != plan:
+        return {}
+    done = cache.get("chunks") or {}
+    return {int(key): value for key, value in done.items() if isinstance(value, str)}
+
+
+def _save_cache(project: Project, signature: str, plan: list, done: dict[int, str]) -> None:
+    project.write_json(
+        CACHE_FILE,
+        {"signature": signature, "plan": plan, "chunks": {str(k): v for k, v in sorted(done.items())}},
+    )
+
+
+def build_plan(project: Project, provider: Provider) -> tuple[list[Chunk], float, Path]:
+    """扫描静音点并给出切片计划，全程不联网。"""
+    audio = project.root / AUDIO_FILE
+    if not audio.is_file():
+        raise TranscribeError(f"还没有 {AUDIO_FILE}，先运行 nt prepare。")
+    info = probe(audio, require_video=False)
+    if not info.duration_seconds:
+        raise TranscribeError(f"{AUDIO_FILE} 读不出时长，先重跑 nt prepare --force。")
+    max_seconds = min(float(provider.max_seconds), provider.max_bytes / BYTES_PER_SECOND)
+    return plan_chunks(info.duration_seconds, silence_points(audio), max_seconds), info.duration_seconds, audio
+
+
+def run(
+    project: Project,
+    provider: Provider,
+    api_key: str,
+    force: bool = False,
+    workers: int | None = None,
+    on_progress=None,
+    on_plan=None,
+) -> Result:
+    """转写整个项目，写出 transcript.json，中断后重跑只补没完成的片段。"""
+    workers = workers or MAX_WORKERS
+    chunks, duration, audio = build_plan(project, provider)
+    if on_plan is not None:
+        on_plan(chunks, duration, audio)
+    plan = [[chunk.start, chunk.end] for chunk in chunks]
+    signature = _signature(provider, audio)
+    done: dict[int, str] = {} if force else _load_cache(project, signature, plan)
+
+    stats = Stats(total=len(chunks))
+    lock = threading.Lock()
+    abort = threading.Event()
+    errors: list[str] = []
+    started = time.monotonic()
+
+    def report(chunk: Chunk, from_cache: bool) -> None:
+        if on_progress is not None:
+            with lock:
+                finished = stats.cached + stats.uploaded
+            on_progress(finished, stats.total, chunk, from_cache)
+
+    def handle(chunk: Chunk) -> None:
+        if abort.is_set():
+            return
+        with lock:
+            if chunk.index in done:
+                stats.cached += 1
+                cached_text = True
+            else:
+                cached_text = False
+        if cached_text:
+            report(chunk, True)
+            return
+        try:
+            data = chunk_bytes(audio, chunk)
+            text = asr.transcribe(provider, api_key, data)
+        except (TranscribeError, asr.AsrError, OSError) as exc:
+            abort.set()
+            errors.append(f"第 {chunk.index}/{stats.total} 段：{exc}")
+            return
+        with lock:
+            done[chunk.index] = text
+            stats.uploaded += 1
+            stats.bytes_sent += len(data)
+            _save_cache(project, signature, plan, done)
+        report(chunk, False)
+
+    with ThreadPoolExecutor(max_workers=max(1, workers)) as pool:
+        list(pool.map(handle, chunks))
+
+    if errors:
+        raise TranscribeError(f"{errors[0]}（已完成 {len(done)}/{stats.total} 段，重跑会接着这里继续）")
+
+    stats.elapsed_seconds = round(time.monotonic() - started, 1)
+    segments = []
+    for chunk in chunks:
+        text = done[chunk.index]
+        if not text:
+            stats.empty += 1
+        segments.append({"index": chunk.index, "start": chunk.start, "end": chunk.end,
+                         "duration": chunk.duration, "text": text})
+
+    payload = {
+        "schema_version": 1,
+        "id": project.root.name,
+        "created_at": now_stamp(),
+        "provider": {"label": provider.label, "model": provider.model, "base_url": provider.base_url},
+        "audio": {"file": AUDIO_FILE, "size_bytes": audio.stat().st_size,
+                  "sample_rate": SAMPLE_RATE, "duration_seconds": duration},
+        "segments": segments,
+        "stats": asdict(stats),
+    }
+    project.write_json(TRANSCRIPT_FILE, payload)
+    return Result(segments=segments, stats=stats)

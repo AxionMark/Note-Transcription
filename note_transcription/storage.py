@@ -14,6 +14,7 @@ from .probe import MediaInfo
 SCHEMA_VERSION = 1
 DATA_DIR_ENV = "NT_DATA_DIR"
 SOURCE_FILE = "source.json"
+TRANSCRIPT_FILE = "transcript.json"
 
 
 def data_dir(override: str | os.PathLike[str] | None = None) -> Path:
@@ -84,19 +85,27 @@ class Project:
     def source_file(self) -> Path:
         return self.root / SOURCE_FILE
 
-    def read_source(self) -> dict | None:
-        if not self.source_file.exists():
+    def read_json(self, name: str) -> dict | None:
+        path = self.root / name
+        if not path.exists():
             return None
-        return json.loads(self.source_file.read_text(encoding="utf-8"))
+        return json.loads(path.read_text(encoding="utf-8"))
 
-    def write_source(self, record: dict) -> None:
+    def write_json(self, name: str, payload: dict) -> None:
         self.root.mkdir(parents=True, exist_ok=True)
-        temp = self.source_file.with_name(SOURCE_FILE + ".tmp")
+        target = self.root / name
+        temp = target.with_name(target.name + ".tmp")
         temp.write_text(
-            json.dumps(record, ensure_ascii=False, indent=2) + "\n",
+            json.dumps(payload, ensure_ascii=False, indent=2) + "\n",
             encoding="utf-8",
         )
-        os.replace(temp, self.source_file)
+        os.replace(temp, target)
+
+    def read_source(self) -> dict | None:
+        return self.read_json(SOURCE_FILE)
+
+    def write_source(self, record: dict) -> None:
+        self.write_json(SOURCE_FILE, record)
 
 
 def open_project(video_path: Path, base_dir: Path) -> Project:

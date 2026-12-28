@@ -9,10 +9,13 @@ import unicodedata
 from pathlib import Path
 
 from . import __version__
+from .config import describe_key, find_api_key, load_provider
 from .doctor import run as run_checks
 from .probe import ProbeError, probe
-from .storage import Project, build_record, data_dir, open_project
+from .storage import TRANSCRIPT_FILE, Project, build_record, data_dir, now_stamp, open_project
 from .transcode import TranscodeError, artifacts_exist, prepare
+from .transcribe import BYTES_PER_SECOND, Chunk, TranscribeError, build_plan
+from .transcribe import run as run_transcribe
 
 
 class UserError(Exception):
@@ -132,6 +135,85 @@ def cmd_prepare(args: argparse.Namespace) -> int:
     return 0
 
 
+def _progress_line(finished: int, total: int, chunk: Chunk, from_cache: bool) -> None:
+    mark = "读缓存" if from_cache else "已上传"
+    sys.stdout.write(f"\r  转写中 {finished}/{total} 段  第 {chunk.index} 段 {mark:<6}")
+    sys.stdout.flush()
+
+
+def _print_plan(provider, chunks: list[Chunk], duration: float, audio: Path) -> None:
+    seconds = sum(chunk.duration for chunk in chunks)
+    print(f"  服务商    {provider.label}  {provider.model}")
+    print(f"  上传到    {provider.base_url}/audio/transcriptions")
+    print(f"  音频      {audio.name}  {format_duration(duration)}  {format_size(audio.stat().st_size)}")
+    print(f"  切片      {len(chunks)} 段  平均 {seconds / len(chunks):.1f} 秒/段  静音点优先")
+    print(f"  预计上传  {format_size(int(seconds * BYTES_PER_SECOND))}")
+    edges = " → ".join(f"{chunk.end:.1f}" for chunk in chunks[:6])
+    if len(chunks) > 6:
+        edges += " → …"
+    print(f"  切点      {edges}")
+
+
+def cmd_transcribe(args: argparse.Namespace) -> int:
+    video_path = resolve_video_arg(args.video)
+    base_dir = data_dir(args.data_dir)
+    project = open_project(video_path, base_dir)
+    record = project.read_source()
+    if record is None:
+        raise UserError(f'这个视频还没导入。先运行：nt import "{video_path}"')
+    if not (record.get("artifacts") or {}).get("audio"):
+        raise UserError(f'音频素材没准备好，或源文件已换过。先运行：nt prepare "{video_path}"')
+
+    provider = load_provider(base_dir)
+    print(f"转写 {video_path.name}")
+    try:
+        if args.dry_run:
+            _print_plan(provider, *build_plan(project, provider))
+            print("\n只出计划，没有联网。")
+            return 0
+        api_key, key_source = find_api_key(provider, base_dir)
+        if api_key is None:
+            where = f"去 {provider.key_page} 建一个" if provider.key_page else "在你配置的转写服务里建一个"
+            raise UserError(f"没找到转写用的 API key。{where}，照 .env.example 填进 .env。")
+        def announce(chunks: list[Chunk], duration: float, audio: Path) -> None:
+            _print_plan(provider, chunks, duration, audio)
+            print(f"  API key   {describe_key(api_key)}  来源 {key_source}\n")
+
+        result = run_transcribe(
+            project,
+            provider,
+            api_key,
+            force=args.force,
+            on_progress=_progress_line,
+            on_plan=announce,
+        )
+    except TranscribeError as exc:
+        print()
+        raise UserError(str(exc)) from exc
+
+    stats = result.stats
+    transcript = project.root / TRANSCRIPT_FILE
+    record["updated_at"] = now_stamp()
+    record.setdefault("artifacts", {})[
+        "transcript"
+    ] = {
+        "file": TRANSCRIPT_FILE,
+        "size_bytes": transcript.stat().st_size,
+        "segments": stats.total,
+        "model": provider.model,
+        "transcribed_at": now_stamp(),
+    }
+    project.write_source(record)
+
+    print(f"\n已转写 {video_path.name}（{stats.elapsed_seconds} 秒）")
+    print(f"  片段      {stats.total} 段  新上传 {stats.uploaded}  复用缓存 {stats.cached}  空白 {stats.empty}")
+    print(f"  实际上传  {format_size(stats.bytes_sent)}")
+    print(f"  文件      {transcript}  {format_size(transcript.stat().st_size)}")
+    first = next((segment["text"] for segment in result.segments if segment["text"]), "")
+    print(f"  开头      {first[:36] if first else '（没识别出文字）'}")
+    return 0
+
+
 def format_size(num_bytes: int) -> str:
     if num_bytes < 1024:
         return f"{num_bytes} B"
@@ -197,6 +279,13 @@ def build_parser() -> argparse.ArgumentParser:
     doc = sub.add_parser("doctor", help="检查 Python、ffmpeg、数据目录和 API key 是否就位")
     doc.add_argument("--data-dir", help=DATA_DIR_HELP)
     doc.set_defaults(handler=cmd_doctor)
+
+    transcribe = sub.add_parser("transcribe", help="切片上传转写，写出 transcript.json")
+    transcribe.add_argument("video", help="已导入的本地视频文件路径")
+    transcribe.add_argument("--data-dir", help=DATA_DIR_HELP)
+    transcribe.add_argument("--force", action="store_true", help="忽略缓存，所有片段重新上传")
+    transcribe.add_argument("--dry-run", action="store_true", help="只打印切片计划，不联网")
+    transcribe.set_defaults(handler=cmd_transcribe)
     return parser
 
 
