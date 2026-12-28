@@ -33,6 +33,10 @@ UPLOAD_SUFFIXES = {
 }
 UNSAFE = re.compile(r"[^\w.\-]+")
 PRECISION_TEXT = "跳转对齐到片段起点，一段大约 25 秒，不是逐字时间。"
+SENTENCE_PRECISION = (
+    "跳转对齐到句子起点，时间由本地按字数和静音点推算，一段里能落到具体某一句；"
+    "没有句级结果时自动回到片段起点。"
+)
 MAX_NOTE = 200_000
 BACKUP_FILE = "note.orig.md"
 
@@ -380,6 +384,7 @@ def index_html(base_dir: Path) -> str:
 
 def page_html(project: Project) -> str:
     summary = summarize(project)
+    precision = api_payload(project)["precision"]
     note = ""
     if summary["note_html"]:
         note = summary["note_html"]
@@ -413,8 +418,8 @@ def page_html(project: Project) -> str:
             "</div>"
             f'<textarea id="editor" hidden spellcheck="false">{escape(summary["note_source"])}</textarea>'
             '<p class="tip" hidden id="tip">保存只改 note.md，第一次保存会把原文留成 '
-            f'<code>{BACKUP_FILE}</code>。时间标记写成 '
-            "<code>[00:18](#seg-2)</code> 这样才会变成能点的按钮。</p>"
+            f'<code>{BACKUP_FILE}</code>。时间标记写成 <code>[00:18](#s-7)</code>（句子）或 '
+            "<code>[00:18](#seg-2)</code>（片段）这样才会变成能点的按钮。</p>"
         )
     else:
         tools = ""
@@ -424,7 +429,7 @@ def page_html(project: Project) -> str:
         '<details id="source"><summary>转写原文</summary>'
         f'<div class="find"><input id="query" type="search" placeholder="在原文里找关键词" autocomplete="off">'
         f'<span id="hits"></span></div>'
-        f'<p class="hint">{PRECISION_TEXT}</p>'
+        f'<p class="hint">{precision}</p>'
         '<ol id="lines"></ol>'
         "</details>"
         f"</section><section class=\"note\">{tools}<div id=\"view\">{note}</div></section></main>"
@@ -434,17 +439,35 @@ def page_html(project: Project) -> str:
 
 def api_payload(project: Project) -> dict:
     transcript = project.read_json(TRANSCRIPT_FILE) or {}
-    segments = [
-        {
-            "index": int(seg.get("index", 0)),
-            "start": float(seg.get("start", 0.0)),
-            "end": float(seg.get("end", 0.0)),
-            "text": str(seg.get("text", "")),
-        }
-        for seg in transcript.get("segments", [])
-        if str(seg.get("text", "")).strip()
-    ]
-    return {"id": project.root.name, "segments": segments, "precision": PRECISION_TEXT}
+    segments = []
+    sentences = []
+    for seg in transcript.get("segments", []):
+        if str(seg.get("text", "")).strip():
+            segments.append(
+                {
+                    "index": int(seg.get("index", 0)),
+                    "start": float(seg.get("start", 0.0)),
+                    "end": float(seg.get("end", 0.0)),
+                    "text": str(seg.get("text", "")),
+                }
+            )
+        for item in seg.get("sentences") or []:
+            if str(item.get("text", "")).strip():
+                sentences.append(
+                    {
+                        "id": int(item.get("id", 0)),
+                        "seg": int(item.get("seg", 0)),
+                        "start": float(item.get("start", 0.0)),
+                        "end": float(item.get("end", 0.0)),
+                        "text": str(item.get("text", "")),
+                    }
+                )
+    return {
+        "id": project.root.name,
+        "segments": segments,
+        "sentences": sentences,
+        "precision": SENTENCE_PRECISION if sentences else PRECISION_TEXT,
+    }
 
 
 def summarize(project: Project) -> dict:
@@ -492,7 +515,8 @@ def read_note(project: Project) -> str:
 
 BLOCK = re.compile(r"^(#{1,4})\s+(.*)$")
 BULLET = re.compile(r"^[-*]\s+(.*)$")
-TIMELINK = re.compile(r"\[([^\]]+)\]\(#seg-(\d+)\)")
+# `#seg-N` 跳到片段起点（约 25 秒粒度），`#s-N` 跳到句子起点（工单 #7）。
+TIMELINK = re.compile(r"\[([^\]]+)\]\(#(seg|s)-(\d+)\)")
 
 
 def markdown_html(text: str) -> str:
@@ -533,10 +557,11 @@ def inline(text: str) -> str:
     markup = escape(text, quote=True)
 
     def stamp(match: re.Match) -> str:
-        label, index = match.group(1), match.group(2)
+        label, kind, index = match.group(1), match.group(2), match.group(3)
         if not re.fullmatch(r"\d{1,2}:\d{2}(:\d{2})?", label):
             return escape(label)
-        return f'<a class="stamp" href="#seg-{index}" data-seg="{index}">{label}</a>'
+        hook = f'data-sent="{index}"' if kind == "s" else f'data-seg="{index}"'
+        return f'<a class="stamp" href="#{kind}-{index}" {hook}>{label}</a>'
 
     markup = TIMELINK.sub(stamp, markup)
     markup = re.sub(r"\*\*(.+?)\*\*", r"<strong>\1</strong>", markup)

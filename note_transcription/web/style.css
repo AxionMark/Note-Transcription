@@ -305,6 +305,13 @@ video {
   background: #fff3c4;
 }
 
+/* 按句成行后，同一个转写片段里的句子挨在一起，换片段时留一道分隔 */
+#lines li.head {
+  margin-top: 6px;
+  border-top: 1px solid var(--line);
+  padding-top: 7px;
+}
+
 .clock {
   color: var(--muted);
   font: 12px/1.9 ui-monospace, Consolas, monospace;

@@ -238,3 +238,70 @@ class SearchTest(WorkbenchTest):
 
     def test_transcript_panel_starts_collapsed(self):
         self.assertIn('<details id="source">', self.text(f"/p/{PROJECT}"))
+
+SENTENCE_SEGMENTS = {
+    "schema_version": 2,
+    "segments": [
+        {
+            "index": 1,
+            "start": 0.0,
+            "end": 17.8,
+            "text": "整体优于 1214 模型。测试内容也写了。",
+            "sentences": [
+                {"id": 1, "seg": 1, "start": 0.0, "end": 9.1, "text": "整体优于 1214 模型。"},
+                {"id": 2, "seg": 1, "start": 9.1, "end": 17.8, "text": "测试内容也写了。"},
+            ],
+        },
+        {
+            "index": 2,
+            "start": 17.798,
+            "end": 33.2,
+            "text": "12 个 bug 里 9 个基础",
+            "sentences": [{"id": 3, "seg": 2, "start": 17.798, "end": 33.2, "text": "12 个 bug 里 9 个基础"}],
+        },
+    ],
+}
+
+SENTENCE_NOTE = """## 基准测试
+- 整体优于 1214 模型 [00:00](#s-1)
+
+## 测试内容
+- 后半句另有结论 [00:09](#s-2)
+- 本次使用 12 个 bug [00:18](#s-3)
+"""
+
+
+class SentenceJumpTest(WorkbenchTest):
+    """工单 #7：句级时间进页面、能点、能导出；老项目回退到片段级。"""
+
+    def test_api_carries_sentence_ranges_and_says_sentence_precision(self):
+        self.materialize(transcript=SENTENCE_SEGMENTS, note=SENTENCE_NOTE)
+        payload = json.loads(self.text(f"/api/{PROJECT}"))
+        self.assertEqual([item["id"] for item in payload["sentences"]], [1, 2, 3])
+        self.assertEqual(payload["sentences"][1]["start"], 9.1)
+        self.assertEqual(payload["sentences"][1]["seg"], 1)
+        self.assertIn("句子起点", payload["precision"])
+
+    def test_sentence_stamps_become_jump_targets(self):
+        self.materialize(transcript=SENTENCE_SEGMENTS, note=SENTENCE_NOTE)
+        body = self.text(f"/p/{PROJECT}")
+        self.assertIn('<a class="stamp" href="#s-2" data-sent="2">00:09</a>', body)
+        self.assertIn("句子起点", body)
+
+    def test_editing_keeps_a_hand_written_sentence_stamp(self):
+        self.materialize(transcript=SENTENCE_SEGMENTS, note="- 手写的 [00:09](#s-2)\n")
+        self.assertIn('data-sent="2"', self.text(f"/p/{PROJECT}"))
+
+    def test_project_without_sentence_data_stays_on_chunk_stamps(self):
+        self.materialize(transcript=SEGMENTS)
+        payload = json.loads(self.text(f"/api/{PROJECT}"))
+        self.assertEqual(payload["sentences"], [])
+        self.assertIn("片段起点", payload["precision"])
+        body = self.text(f"/p/{PROJECT}")
+        self.assertIn("跳转对齐到片段起点", body)
+
+    def test_export_keeps_sentence_time_marks(self):
+        self.materialize(transcript=SENTENCE_SEGMENTS, note=SENTENCE_NOTE)
+        status, _, body = self.get(f"/export/{PROJECT}")
+        self.assertEqual(status, 200)
+        self.assertIn("[00:09](#s-2)", body.decode("utf-8"))

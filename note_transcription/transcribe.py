@@ -12,7 +12,8 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
-from . import asr
+from . import align, asr
+from .align import number_sentences
 from .config import Provider
 from .probe import probe
 from .storage import TRANSCRIPT_FILE, Project, now_stamp
@@ -25,6 +26,9 @@ TAIL_SECONDS = 2.0
 MAX_SILENCE_PULL = 10.0
 SILENCE_DB = -35.0
 SILENCE_MIN_HOLD = 0.25
+# 句子边界用的停顿阈值：比切片松一档，否则连续讲话几乎没有可吸附的点。
+GAP_DB = -25.0
+GAP_MIN_HOLD = 0.12
 MAX_WORKERS = 4
 MP3_KBPS = 48
 
@@ -94,6 +98,8 @@ class Plan:
     duration: float
     audio: Path
     fmt: ChunkFormat
+    silence: tuple[float, ...] = ()
+    gaps: tuple[float, ...] = ()
 
 
 def _ffmpeg_exe() -> str:
@@ -103,13 +109,13 @@ def _ffmpeg_exe() -> str:
     return exe
 
 
-def silence_points(audio: Path) -> list[float]:
+def silence_points(audio: Path, db: float = SILENCE_DB, hold: float = SILENCE_MIN_HOLD) -> list[float]:
     """静音区间的中点，切在这里不会掐断说话。"""
     result = subprocess.run(
         [
             _ffmpeg_exe(), "-hide_banner", "-nostdin", "-loglevel", "info",
             "-i", str(audio),
-            "-af", f"silencedetect=noise={SILENCE_DB}dB:d={SILENCE_MIN_HOLD}",
+            "-af", f"silencedetect=noise={db}dB:d={hold}",
             "-f", "null", "-",
         ],
         capture_output=True,
@@ -124,6 +130,15 @@ def silence_points(audio: Path) -> list[float]:
     starts = numbers(r"silence_start:\s*(-?[\d.]+)")
     ends = numbers(r"silence_end:\s*(-?[\d.]+)")
     return sorted({round((start + end) / 2, 3) for start, end in zip(starts, ends)})
+
+
+def speech_gaps(audio: Path) -> list[float]:
+    """说话之间的短停顿，用来给句子边界校一下时间。
+
+    切片用的阈值很严（真要静下来 0.25 秒），连续讲话的素材整份只找得出几处，
+    句级对齐撑不起来，所以这里单独放宽一档。
+    """
+    return silence_points(audio, GAP_DB, GAP_MIN_HOLD)
 
 
 def _pick_cut(points: list[float], want: float, floor: float, ceiling: float) -> float:
@@ -219,11 +234,14 @@ def build_plan(project: Project, provider: Provider) -> Plan:
         raise TranscribeError(f"{AUDIO_FILE} 读不出时长，先重跑 nt prepare --force。")
     fmt = chunk_format(encoder_available(list_encoders(), "libmp3lame"))
     max_seconds = min(float(provider.max_seconds), provider.max_bytes / fmt.bytes_per_second)
+    points = silence_points(audio)
     return Plan(
-        chunks=plan_chunks(info.duration_seconds, silence_points(audio), max_seconds),
+        chunks=plan_chunks(info.duration_seconds, points, max_seconds),
         duration=info.duration_seconds,
         audio=audio,
         fmt=fmt,
+        silence=tuple(points),
+        gaps=tuple(speech_gaps(audio)),
     )
 
 
@@ -291,22 +309,31 @@ def run(
         raise TranscribeError(f"{errors[0]}（已完成 {len(done)}/{stats.total} 段，重跑会接着这里继续）")
 
     stats.elapsed_seconds = round(time.monotonic() - started, 1)
+    sentences = number_sentences(
+        [(chunk.start, chunk.end, done[chunk.index]) for chunk in chunks], list(planned.gaps)
+    )
+    by_chunk: dict[int, list] = {chunk.index: [] for chunk in chunks}
+    for sentence in sentences:
+        by_chunk[sentence["seg"]].append(sentence)
     segments = []
     for chunk in chunks:
         text = done[chunk.index]
         if not text:
             stats.empty += 1
         segments.append({"index": chunk.index, "start": chunk.start, "end": chunk.end,
-                         "duration": chunk.duration, "text": text})
+                         "duration": chunk.duration, "text": text,
+                         "sentences": by_chunk[chunk.index]})
 
     payload = {
-        "schema_version": 1,
+        "schema_version": 2,
         "id": project.root.name,
         "created_at": now_stamp(),
         "provider": {"label": provider.label, "model": provider.model, "base_url": provider.base_url},
         "upload": {"format": fmt.name, "bytes_per_second": fmt.bytes_per_second},
         "audio": {"file": AUDIO_FILE, "size_bytes": audio.stat().st_size,
                   "sample_rate": SAMPLE_RATE, "duration_seconds": planned.duration},
+        # 句级时间由本地推导（工单 #7）：静音吸附超过 MAX_ALIGN_PULL 就退回按字数推算。
+        "alignment": {"sentences": len(sentences), "max_pull_seconds": align.MAX_ALIGN_PULL},
         "segments": segments,
         "stats": asdict(stats),
     }

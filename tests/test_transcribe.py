@@ -344,7 +344,8 @@ class TranscribeTest(unittest.TestCase):
         with mock.patch("note_transcription.transcribe.silence_points", wraps=silence_points) as spy:
             code, text = self.cli("transcribe", str(video))
         self.assertEqual(code, 0, text)
-        self.assertEqual(spy.call_count, 1, "静音扫描很慢，一次转写只能跑一遍")
+        # 两遍是故意的：切片用严阈值，句级对齐用松阈值。都不许按片段重复扫。
+        self.assertEqual(spy.call_count, 2, "静音扫描很慢，一次转写每档只能跑一遍")
 
     def test_dry_run_uploads_nothing(self):
         video = self.material()
@@ -397,6 +398,47 @@ class TranscribeTest(unittest.TestCase):
         self.assertEqual(len(FAKE.requests), uploaded)
         self.assertIn("复用缓存 " + str(uploaded), text)
         self.assertIn("新上传 0", text)
+
+    def test_transcript_carries_sentence_ranges_that_land_on_the_speech(self):
+        # 素材是 4 秒有声 + 1 秒静音交替，说话起点天然已知（0/5/10/15/20），
+        # 句级时间准不准就用这个量（工单 #7 的「点击句子跳转误差可接受」）。
+        video = self.material(loud=4, quiet=1, rounds=8)
+        FAKE.reply = "第一句话在这里说完。第二句话跟在后头说。第三句话再说一点东西。第四句话还是能说。第五句话就说完了嘛。"
+        code, text = self.cli("transcribe", str(video))
+        self.assertEqual(code, 0, text)
+
+        transcript = json.loads((open_project(video, self.tmp).root / "transcript.json").read_text(encoding="utf-8"))
+        self.assertEqual(transcript["schema_version"], 2)
+        sentences = [item for seg in transcript["segments"] for item in seg["sentences"]]
+        self.assertEqual([item["id"] for item in sentences], list(range(1, len(sentences) + 1)))
+        self.assertEqual(
+            [item["text"] for item in sentences[:5]],
+            [
+                "第一句话在这里说完。",
+                "第二句话跟在后头说。",
+                "第三句话再说一点东西。",
+                "第四句话还是能说。",
+                "第五句话就说完了嘛。",
+            ],
+        )
+        for item, spoken_at in zip(sentences[:5], (0.0, 5.0, 10.0, 15.0, 20.0)):
+            self.assertAlmostEqual(item["start"], spoken_at, delta=1.0, msg=f"第 {item['id']} 句跳到 {item['start']}")
+        for seg in transcript["segments"]:
+            self.assertEqual(seg["sentences"][0]["seg"], seg["index"])
+            for item in seg["sentences"]:
+                self.assertLessEqual(seg["start"], item["start"])
+                self.assertLess(item["start"], item["end"])
+                self.assertLessEqual(item["end"], seg["end"])
+
+    def test_unsegmentable_text_gives_one_sentence_per_chunk(self):
+        video = self.material()
+        FAKE.reply = "这一整段一个句末标点都没有所以切不出句子"
+        code, text = self.cli("transcribe", str(video))
+        self.assertEqual(code, 0, text)
+        transcript = json.loads((open_project(video, self.tmp).root / "transcript.json").read_text(encoding="utf-8"))
+        for seg in transcript["segments"]:
+            self.assertEqual(len(seg["sentences"]), 1)
+            self.assertEqual((seg["sentences"][0]["start"], seg["sentences"][0]["end"]), (seg["start"], seg["end"]))
 
     def test_changed_audio_with_same_size_and_mtime_is_uploaded_again(self):
         video = self.material(rounds=1)

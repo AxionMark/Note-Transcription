@@ -16,12 +16,12 @@ FENCE = re.compile(r"^```[a-zA-Z0-9_-]*\s*\n(.*)\n\s*```$", re.S)
 
 SYSTEM_PROMPT = (
     "你在帮用户把视频转写整理成中文笔记。\n"
-    "输入是带编号的转写片段，每行形如：[seg:12] 03:45 说话内容。\n"
+    "输入是带编号的转写行，每行形如：[seg:12] 03:45 说话内容。\n"
     "输出要求：\n"
     "1. 直接输出 Markdown 正文，不要用代码块包裹，不要加标题以外的客套话。\n"
     "2. 第一行用一句话概括这个视频讲了什么。\n"
     "3. 然后按主题分小节，小节标题用 ## 开头；每节写若干条要点，要点用 - 开头，一条要点只讲一件事。\n"
-    "4. 每条要点末尾标注它依据的片段编号，格式严格写成 [seg:数字]，一条要点可以标多个，例如 [seg:4] [seg:6]。\n"
+    "4. 每条要点末尾标注它依据的编号，格式严格写成 [seg:数字]，一条要点可以标多个，例如 [seg:4] [seg:6]。\n"
     "5. 只能使用我给过的编号。不要自己写时间戳，不要编造编号，不要解释你做了什么。\n"
     "6. 转写里的错别字按语义改正，但不要补充转写里没有的信息。"
 )
@@ -56,17 +56,51 @@ def load_segments(project: Project) -> list[dict]:
     return segments
 
 
-def build_messages(segments: list[dict]) -> list[dict]:
-    lines = "\n".join(
-        f"[seg:{segment['index']}] {format_clock(segment['start'])} {segment['text']}"
-        for segment in segments
-        if segment["text"].strip()
-    )
-    if not lines:
+def units(segments: list[dict]) -> tuple[str, list[dict]]:
+    """模型引用的单位：有句级时间就用句子，没有就退回片段（工单 #7 的回退路径）。
+
+    两种单位共用 `[seg:N]` 这套引用协议，只有落盘的跳转目标不同：句子是 `#s-N`，
+    片段是 `#seg-N`，所以老项目和老笔记都不会指向错位置。
+    """
+    sentences = [sentence for seg in segments for sentence in (seg.get("sentences") or [])]
+    if sentences:
+        return "sentence", [
+            {"id": s["id"], "start": s["start"], "text": s["text"], "group": s.get("seg")}
+            for s in sentences
+            if s.get("text", "").strip()
+        ]
+    return "chunk", [
+        {
+            "id": int(seg.get("index", 0)),
+            "start": seg.get("start", 0.0),
+            "text": str(seg.get("text", "")),
+            "group": None,
+        }
+        for seg in segments
+        if str(seg.get("text", "")).strip()
+    ]
+
+
+def load_units(project: Project) -> tuple[str, list[dict]]:
+    return units(load_segments(project))
+
+
+def build_messages(chosen: list[dict], level: str) -> list[dict]:
+    lines: list[str] = []
+    previous_group = None
+    for unit in chosen:
+        # 句子按所属片段留空行，模型才看得出「这里是换了个 25 秒片段」，不会把上下段缝成一句。
+        if level == "sentence" and lines and unit["group"] != previous_group:
+            lines.append("")
+        lines.append(f"[seg:{unit['id']}] {format_clock(unit['start'])} {unit['text'].strip()}")
+        previous_group = unit["group"]
+    body = "\n".join(lines)
+    if not body.strip():
         raise NoteError("转写结果里一句有效文本都没有，没法生成笔记。")
+    named = "句子" if level == "sentence" else "片段"
     return [
-        {"role": "system", "content": SYSTEM_PROMPT},
-        {"role": "user", "content": f"以下是视频转写片段：\n\n{lines}\n\n请按要求输出笔记。"},
+        {"role": "system", "content": SYSTEM_PROMPT.replace("转写行", f"转写{named}")},
+        {"role": "user", "content": f"以下是视频转写{named}：\n\n{body}\n\n请按要求输出笔记。"},
     ]
 
 
@@ -76,9 +110,11 @@ def unwrap_fence(markdown: str) -> str:
     return match.group(1).strip() if match else text
 
 
-def render(markdown: str, segments: list[dict]) -> Note:
+def render(markdown: str, chosen: list[dict], level: str = "chunk") -> Note:
     """把模型给的 [seg:N] 换成程序算出的 mm:ss，未知编号一律丢掉。"""
-    starts = {segment["index"]: segment["start"] for segment in segments}
+    starts = {unit["id"]: unit["start"] for unit in chosen}
+    anchor = "s" if level == "sentence" else "seg"
+    named = "句子" if level == "sentence" else "片段"
     unknown: list[int] = []
 
     def cite(match: re.Match) -> str:
@@ -86,7 +122,7 @@ def render(markdown: str, segments: list[dict]) -> Note:
         if index not in starts:
             unknown.append(index)
             return ""
-        return f"[{format_clock(starts[index])}](#seg-{index})"
+        return f"[{format_clock(starts[index])}](#{anchor}-{index})"
 
     body = CITATION.sub(cite, markdown)
     lines = [line.rstrip() for line in body.splitlines()]
@@ -94,13 +130,13 @@ def render(markdown: str, segments: list[dict]) -> Note:
     warnings = []
     if unknown:
         listed = "、".join(str(number) for number in sorted(set(unknown)))
-        warnings.append(f"模型引用了不存在的片段 {listed}，这些引用已删掉，笔记正文保留。")
+        warnings.append(f"模型引用了不存在的{named} {listed}，这些引用已删掉，笔记正文保留。")
     if citations == 0:
         warnings.append("笔记里没有任何片段引用，这条笔记目前无法溯源，建议重跑或换个模型。")
     return Note("\n".join(lines).strip() + "\n", citations, warnings)
 
 
 def generate(project: Project, provider: LlmProvider, api_key: str) -> Note:
-    segments = load_segments(project)
-    reply = llm.chat(provider, api_key, build_messages(segments))
-    return render(unwrap_fence(reply), segments)
+    level, chosen = load_units(project)
+    reply = llm.chat(provider, api_key, build_messages(chosen, level))
+    return render(unwrap_fence(reply), chosen, level)

@@ -6,14 +6,16 @@ const source = document.getElementById("source");
 const lines = document.getElementById("lines");
 const query = document.getElementById("query");
 const hits = document.getElementById("hits");
-let segments = [];
+let units = []; // 原文面板成行的单位：有句级时间就用句子，否则退回片段
+let bySentence = false;
+let rows = {}; // "s7" / "seg3" -> 单位，笔记里的时间标记按这个找落点
 
 if (id) {
   fetch(`/api/${id}`)
     .then((reply) => (reply.ok ? reply.json() : null))
     .then((data) => {
       if (!data) return;
-      segments = data.segments;
+      shape(data);
       render("");
       if (clip) clip.addEventListener("timeupdate", () => follow(clip.currentTime));
     });
@@ -22,9 +24,24 @@ if (query) query.addEventListener("input", () => render(query.value));
 document.querySelectorAll("a.stamp").forEach((stamp) => {
   stamp.addEventListener("click", (event) => {
     event.preventDefault();
-    jump(Number(stamp.dataset.seg));
+    seek(stamp.dataset.sent ? rows["s" + stamp.dataset.sent] : rows["seg" + stamp.dataset.seg]);
   });
 });
+
+// 老项目没有 sentences，继续按片段成行，跳转精度回到 25 秒（工单 #7 的回退）
+function shape(data) {
+  const sentences = data.sentences || [];
+  bySentence = sentences.length > 0;
+  units = bySentence
+    ? sentences.map((item) => unitOf(item, "s" + item.id))
+    : (data.segments || []).map((item) => unitOf(item, "seg" + item.index));
+  rows = {};
+  units.forEach((unit) => (rows[unit.key] = unit));
+}
+
+function unitOf(item, key) {
+  return {key, seg: item.seg || item.index, start: item.start, end: item.end, text: item.text};
+}
 
 function clock(seconds) {
   const total = Math.round(seconds);
@@ -32,27 +49,28 @@ function clock(seconds) {
   return `${stamp}:${String(total % 60).padStart(2, "0")}`;
 }
 
-// 检索、点击回看、随播放定位（工单 #4）
+// 检索、点击回看、随播放定位（工单 #4、#7）
 function render(term) {
   if (!lines) return;
   const needle = (term || "").trim().toLowerCase();
-  const found = segments.filter((seg) => !needle || seg.text.toLowerCase().includes(needle));
-  lines.replaceChildren(
-    ...segments.map((seg) => {
-      const li = document.createElement("li");
-      const shown = found.includes(seg);
-      li.hidden = !shown;
-      li.dataset.seg = seg.index;
-      li.dataset.start = seg.start;
-      const stamp = document.createElement("b");
-      stamp.className = "clock";
-      stamp.textContent = clock(seg.start);
-      li.append(stamp, ...matches(seg.text, needle));
-      li.addEventListener("click", () => jump(seg.index));
-      return li;
-    })
-  );
-  if (hits) hits.textContent = needle ? `命中 ${found.length} / ${segments.length} 段` : "";
+  let previous = null;
+  const items = units.map((unit) => {
+    const li = document.createElement("li");
+    li.hidden = Boolean(needle) && !unit.text.toLowerCase().includes(needle);
+    li.dataset.key = unit.key;
+    li.dataset.start = unit.start;
+    if (bySentence && unit.seg !== previous) li.className = "head";
+    previous = unit.seg;
+    const stamp = document.createElement("b");
+    stamp.className = "clock";
+    stamp.textContent = clock(unit.start);
+    li.append(stamp, ...matches(unit.text, needle));
+    li.addEventListener("click", () => seek(unit));
+    return li;
+  });
+  lines.replaceChildren(...items);
+  const found = items.filter((item) => !item.hidden).length;
+  if (hits) hits.textContent = needle ? `命中 ${found} / ${units.length} ${bySentence ? "句" : "段"}` : "";
 }
 
 function matches(text, needle) {
@@ -73,15 +91,14 @@ function matches(text, needle) {
   return out;
 }
 
-function jump(index) {
-  const seg = segments.find((item) => item.index === index);
-  if (!clip || !seg) return;
-  clip.currentTime = seg.start;
+function seek(unit) {
+  if (!clip || !unit) return;
+  clip.currentTime = unit.start;
   clip.play();
-  follow(seg.start);
+  follow(unit.start + 0.05);
 }
 
-// 播放时高亮并定位正在说的那一段
+// 播放时高亮并定位正在说的那一句（没有句级数据时是那一段）
 function follow(at) {
   if (!lines) return;
   let active = null;

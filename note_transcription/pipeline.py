@@ -14,7 +14,7 @@ from .config import (
     load_llm_provider,
     load_provider,
 )
-from .note import NOTE_FILE, NoteError, generate as generate_note, load_segments
+from .note import NOTE_FILE, NoteError, generate as generate_note, load_units
 from .probe import ProbeError, probe
 from .storage import TRANSCRIPT_FILE, Project, build_record, now_stamp, open_project
 from .transcode import TranscodeError, artifacts_exist, prepare
@@ -235,12 +235,12 @@ def _transcribe(video_path: Path, base_dir: Path, report: Reporter, force: bool,
     report(f"  开头      {first[:36] if first else '（没识别出文字）'}")
 
 
-def _report_note_plan(provider: LlmProvider, segments: list[dict], report: Reporter) -> None:
-    used = [segment for segment in segments if segment["text"].strip()]
-    chars = sum(len(segment["text"]) for segment in used)
+def _report_note_plan(provider: LlmProvider, level: str, chosen: list[dict], report: Reporter) -> None:
+    named = "句子" if level == "sentence" else "片段"
+    chars = sum(len(unit["text"]) for unit in chosen)
     report(f"  服务商    {provider.label}  {provider.model}")
     report(f"  发送到    {llm.endpoint(provider)}")
-    report(f"  片段      {len(used)}/{len(segments)} 段有文本")
+    report(f"  引用单位  {len(chosen)} {named}  跳转到{named[:-1]}起点")
     report(f"  送出字数  {chars} 字")
 
 
@@ -261,9 +261,9 @@ def _note(video_path: Path, base_dir: Path, report: Reporter, force: bool, dry_r
         raise UserError(str(exc)) from exc
     report(f"生成笔记 {video_path.name}")
     try:
-        segments = load_segments(project)
+        level, chosen = load_units(project)
         if dry_run:
-            _report_note_plan(provider, segments, report)
+            _report_note_plan(provider, level, chosen, report)
             report("\n只出计划，没有联网。")
             return
         api_key, key_source = find_api_key(provider, base_dir)
@@ -282,7 +282,7 @@ def _note(video_path: Path, base_dir: Path, report: Reporter, force: bool, dry_r
                 f"没找到语言模型用的 API key。{describe_key_search(provider, base_dir)}"
                 f"在数据目录的 {base_dir / '.env'} 里写一行 {provider.key_names[0]}={example}{fallback}，{where}。"
             )
-        _report_note_plan(provider, segments, report)
+        _report_note_plan(provider, level, chosen, report)
         report(f"  API key   {describe_key(api_key)}  来源 {key_source}\n")
         result = generate_note(project, provider, api_key)
     except llm.LlmError as exc:

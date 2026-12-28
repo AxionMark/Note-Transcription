@@ -226,5 +226,70 @@ class NoteTest(NoteHarness):
         self.assertEqual(len(FAKE.requests), 1, "拒绝重写时不该先花钱")
 
 
+class SentenceUnitNoteTest(NoteHarness):
+    """转写带句级时间时，笔记引用的是句子，跳过去落到句子起点（工单 #7）。"""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.write_transcript(
+            [
+                {
+                    "index": 1,
+                    "start": 0.0,
+                    "end": 25.0,
+                    "duration": 25.0,
+                    "text": "第一句讲选型。第二句讲部署。",
+                    "sentences": [
+                        {"id": 1, "seg": 1, "start": 0.0, "end": 12.4, "text": "第一句讲选型。"},
+                        {"id": 2, "seg": 1, "start": 12.4, "end": 25.0, "text": "第二句讲部署。"},
+                    ],
+                },
+                {
+                    "index": 2,
+                    "start": 25.0,
+                    "end": 48.0,
+                    "duration": 23.0,
+                    "text": "第三句讲监控。",
+                    "sentences": [{"id": 3, "seg": 2, "start": 25.0, "end": 48.0, "text": "第三句讲监控。"}],
+                },
+            ]
+        )
+
+    def test_prompt_numbers_sentences_not_chunks(self):
+        self.assertEqual(self.cli("note")[0], 0)
+        user = FAKE.requests[0]["payload"]["messages"][-1]["content"]
+        self.assertIn("以下是视频转写句子", user)
+        self.assertIn("[seg:1] 00:00 第一句讲选型。", user)
+        self.assertIn("[seg:2] 00:12 第二句讲部署。", user)
+        self.assertIn("[seg:3] 00:25 第三句讲监控。", user)
+        self.assertNotIn("第一句讲选型。第二句讲部署。", user, "整段文本又被塞回了一行")
+
+    def test_stamps_point_at_sentence_starts(self):
+        FAKE.reply = "- 选型看团队熟悉度 [seg:1]\n- 部署先容器化 [seg:3]\n- 幻觉 [seg:9]"
+        code, text = self.cli("note")
+        self.assertEqual(code, 0, text)
+        note = self.read_note()
+        self.assertIn("[00:00](#s-1)", note)
+        self.assertIn("[00:25](#s-3)", note)
+        self.assertNotIn("#seg-", note)
+        self.assertNotIn("[seg:", note)
+        self.assertIn("不存在的句子 9", text)
+
+    def test_transcript_without_sentences_keeps_chunk_stamps(self):
+        # 老项目没有句级数据，笔记和跳转都留在片段级，不重写转写也能用。
+        self.write_transcript(
+            [
+                {"index": 1, "start": 0.0, "end": 25.0, "duration": 25.0, "text": "第一段讲选型"},
+                {"index": 2, "start": 25.0, "end": 48.0, "duration": 23.0, "text": "第二段讲部署"},
+            ]
+        )
+        FAKE.reply = "- 选型看团队熟悉度 [seg:1]\n- 部署先容器化 [seg:2]"
+        self.assertEqual(self.cli("note")[0], 0)
+        note = self.read_note()
+        self.assertIn("[00:00](#seg-1)", note)
+        self.assertIn("[00:25](#seg-2)", note)
+        self.assertNotIn("(#s-", note)
+
+
 if __name__ == "__main__":
     unittest.main()
