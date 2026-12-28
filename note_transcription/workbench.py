@@ -440,12 +440,13 @@ def index_html(base_dir: Path, lang: str = i18n.DEFAULT) -> str:
         else f'<p class="empty">{_copy("index.empty", lang)}</p>'
     )
     drop = (
+        '<dialog id="importer"><button type="button" id="import-close" class="dialog-close">×</button>'
+        '<h2>' + _copy("index.drop", lang) + '</h2>'
         '<section class="drop" id="drop" tabindex="0" role="button">'
         f'<b>{_copy("index.drop", lang)}</b>'
         f'<span>{_copy("index.drop_note", lang)}</span>'
         '<input type="file" id="pick" accept="video/*,audio/*,.mkv,.ts">'
-        "</section>"
-        '<output id="up" hidden></output>'
+        '</section><output id="up" hidden></output></dialog>'
     )
     return _shell(
         _copy("title.index", lang),
@@ -510,6 +511,7 @@ def page_html(project: Project, lang: str = i18n.DEFAULT) -> str:
             "</div>"
             f'<div id="format" hidden><button id="bold" type="button">{_copy("tools.bold", lang)}</button><button id="italic" type="button">{_copy("tools.italic", lang)}</button></div>'
             f'<textarea id="editor" hidden spellcheck="false">{escape(summary["note_source"])}</textarea>'
+            f'<div id="editor-rich" class="rich-editor" contenteditable="true" hidden>{summary["note_html"]}</div>'
             f'<p class="tip" hidden id="tip">{_copy("tools.edit_tip", lang, backup=BACKUP_FILE)}</p>'
         )
     else:
@@ -676,10 +678,21 @@ def _shell(title: str, body: str, lang: str = i18n.DEFAULT) -> str:
         # 退出令牌只交给本机页面：服务只听 127.0.0.1，别的网站读不到这段脚本。
         data["quit"] = DESKTOP.token
     boot = json.dumps(data, ensure_ascii=False)
+    sidebar = (
+        '<aside class="sidebar">'
+        f'<a class="brand" href="/"><strong>{escape(i18n.BRAND)}</strong></a>'
+        f'<a class="import-link" href="/">＋ {_copy("index.drop", lang)}</a>'
+        '<nav class="sidebar-nav">'
+        f'<a class="selected" href="/">{_copy("index.title", lang)}</a>'
+        f'<a href="/?view=recent">{_copy("nav.recent", lang)}</a>'
+        f'<a href="/?view=all">{_copy("nav.videos", lang)}</a>'
+        f'<span class="disabled">{_copy("nav.settings", lang)}</span>'
+        '</nav></aside>'
+    )
     return (
         f'<!doctype html><html lang="{ATTRS[chosen]}"><head><meta charset="utf-8">'
         '<meta name="viewport" content="width=device-width,initial-scale=1">'
         f"<title>{escape(title)}</title><link rel=\"stylesheet\" href=\"/static/style.css\">"
-        f"</head><body>{body}<script>window.NT={boot};</script>"
+        f"</head><body>{sidebar}<div class=\"app-main\">{body}</div><script>window.NT={boot};</script>"
         '<script src="/static/app.js"></script></body></html>'
     )

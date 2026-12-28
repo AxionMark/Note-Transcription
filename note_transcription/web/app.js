@@ -234,6 +234,17 @@ function show(snap) {
 const drop = document.getElementById("drop");
 const pick = document.getElementById("pick");
 const up = document.getElementById("up");
+const importer = document.getElementById("importer");
+const importOpen = document.querySelector(".import-link");
+const importClose = document.getElementById("import-close");
+
+if (importer && importOpen) {
+  importOpen.addEventListener("click", (event) => {
+    event.preventDefault();
+    importer.showModal();
+  });
+  if (importClose) importClose.addEventListener("click", () => importer.close());
+}
 
 if (drop && pick && up) {
   drop.addEventListener("dragover", (event) => {
@@ -344,6 +355,7 @@ function plain(value) {
 // 编辑笔记、大纲定位、专注模式、导出（工单 #5）
 const view = document.getElementById("view");
 const editor = document.getElementById("editor");
+const richEditor = document.getElementById("editor-rich");
 const editButton = document.getElementById("edit");
 const saveButton = document.getElementById("save");
 const copyButton = document.getElementById("copy");
@@ -366,7 +378,8 @@ if (focusButton) {
 
 function setEditing(on) {
   view.hidden = on;
-  editor.hidden = !on;
+  editor.hidden = Boolean(richEditor) || !on;
+  if (richEditor) richEditor.hidden = !on;
   saveButton.hidden = !on;
   tip.hidden = !on;
   if (formatBar) formatBar.hidden = !on;
@@ -374,8 +387,17 @@ function setEditing(on) {
   if (!on) editor.value = editor.dataset.saved || editor.value;
 }
 
-if (boldButton) boldButton.addEventListener("click", () => wrapSelection("**"));
-if (italicButton) italicButton.addEventListener("click", () => wrapSelection("*"));
+if (boldButton) boldButton.addEventListener("click", () => formatSelection("bold"));
+if (italicButton) italicButton.addEventListener("click", () => formatSelection("italic"));
+
+function formatSelection(command) {
+  if (richEditor && !richEditor.hidden) {
+    richEditor.focus();
+    document.execCommand(command);
+    return;
+  }
+  wrapSelection(command === "bold" ? "**" : "*");
+}
 
 function wrapSelection(mark) {
   if (!editor) return;
@@ -388,6 +410,7 @@ function wrapSelection(mark) {
 
 async function save() {
   saveButton.disabled = true;
+  if (richEditor && !richEditor.hidden) editor.value = htmlToMarkdown(richEditor);
   const reply = await fetch(`/save/${id}`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
@@ -404,6 +427,23 @@ async function save() {
   }
   editor.dataset.saved = editor.value;
   location.reload();
+}
+
+function htmlToMarkdown(root) {
+  const walk = (node) => {
+    if (node.nodeType === Node.TEXT_NODE) return node.nodeValue;
+    if (node.nodeType !== Node.ELEMENT_NODE) return "";
+    const content = Array.from(node.childNodes).map(walk).join("");
+    const tag = node.tagName.toLowerCase();
+    if (/^h[1-4]$/.test(tag)) return `${"#".repeat(Number(tag[1]))} ${content.trim()}\n\n`;
+    if (tag === "strong" || tag === "b") return `**${content}**`;
+    if (tag === "em" || tag === "i") return `*${content}*`;
+    if (tag === "li") return `- ${content.trim()}\n`;
+    if (tag === "p" || tag === "div") return `${content.trim()}\n\n`;
+    if (tag === "a" && node.classList.contains("stamp")) return `[${content}](${node.getAttribute("href")})`;
+    return content;
+  };
+  return walk(root).replace(/\n{3,}/g, "\n\n").trim() + "\n";
 }
 
 async function copyNote() {

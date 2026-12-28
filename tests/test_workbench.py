@@ -93,6 +93,9 @@ class RoutingTest(WorkbenchTest):
         self.assertIn("00:33", body)
         self.assertIn("已生成笔记", body)
         self.assertIn(f"/p/{PROJECT}", body)
+        self.assertIn('class="sidebar"', body)
+        self.assertIn("最近打开", body)
+        self.assertIn("全部视频", body)
 
     def test_serve_starts_in_an_empty_directory_and_offers_the_drop(self):
         server, thread = start_server(workbench.serve(self.tmp / "别的目录", 0))
@@ -101,6 +104,7 @@ class RoutingTest(WorkbenchTest):
         with urllib.request.urlopen(url, timeout=10) as reply:
             body = reply.read().decode("utf-8")
         self.assertIn('id="drop"', body)
+        self.assertIn('id="importer"', body)
         self.assertIn("把视频拖进上面的框", body)
 
     def test_unknown_project_id_is_not_a_path(self):
