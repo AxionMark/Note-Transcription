@@ -1,9 +1,9 @@
 <!doctype html>
-<html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="color-scheme" content="light dark">
 <title>帧记 · 视频笔记</title><link rel="stylesheet" href="style.css">
 <body>
 <aside>
-<div class="brand"><b><i data-i="audio-lines"></i></b>帧记<button data-i="panel-left" title="收起侧栏" onclick="sidebar()"></button></div>
+<div class="brand"><div class="brand-mark"><i data-i="audio-lines"></i></div><span class="brand-name">帧记</span><button data-i="panel-left" title="收起侧栏" onclick="sidebar()"></button></div>
 <button class="primary" onclick="openImport()"><i data-i="plus"></i>导入视频</button>
 <label class="search"><i data-i="search"></i><input type="search" id="query" aria-label="搜索笔记" placeholder="搜索笔记"><kbd>Ctrl K</kbd></label>
 <nav></nav>
@@ -11,7 +11,7 @@
 </aside>
 <div id="shade" onclick="sidebar()"></div>
 <main>
-<header><button id="open" data-i="panel-left" title="展开侧栏" onclick="sidebar()"></button><span class="crumb">我的笔记</span><i class="crumb" data-i="chevron-right"></i><strong id="name"></strong><small id="status"></small><button id="export" onclick="downloadNote()"><i data-i="download"></i>导出 MD</button></header>
+<header><button id="open" data-i="panel-left" title="展开侧栏" onclick="sidebar()"></button><span class="crumb">我的笔记</span><i class="crumb" data-i="chevron-right"></i><strong id="name"></strong><small id="status"><span class="unsaved-dot" aria-hidden="true"></span></small><button id="export" onclick="downloadNote()"><i data-i="download"></i>导出 MD</button></header>
 <div id="workspace">
 <section id="left">
 <div id="player">
@@ -21,6 +21,7 @@
 <button id="speed" title="调整倍速">1×</button><button data-i="volume-x" id="volume" title="静音示例"></button><button data-i="maximize" title="全屏" onclick="full()"></button></div></div>
 </div>
 <button id="transcriptToggle" aria-controls="transcript" aria-expanded="false" onclick="showTranscript(transcript.hidden)"><i data-i="audio-lines"></i>转写原文<i data-i="chevron-down"></i></button>
+<div class="status-bar" role="status" aria-live="polite"><span class="spinner"></span><span class="status-msg"></span></div>
 <div id="transcript" hidden>
 <div class="tools"><button id="follow" aria-pressed="true" onclick="toggleFollow()"><i data-i="locate-fixed"></i>跟随播放</button><button data-i="search" title="搜索原文" onclick="findText()"></button></div>
 <input id="filter" type="search" aria-label="搜索原文" placeholder="搜索原文…" hidden>
@@ -28,7 +29,7 @@
 </div>
 </section>
 <section id="right">
-<div class="tools"><button class="tab active" onclick="tab(false)"><i data-i="notebook-pen"></i>智能笔记</button><button class="tab" onclick="tab(true)"><i data-i="list-tree"></i>大纲</button>
+<div class="tools"><button class="tab" aria-selected="true" onclick="tab(false)"><i data-i="notebook-pen"></i>智能笔记</button><button class="tab" aria-selected="false" onclick="tab(true)"><i data-i="list-tree"></i>大纲</button>
 <button title="复制 Markdown" data-i="copy" onclick="copyNote()"></button><button title="专注模式" id="focus" data-i="expand" onclick="focusNote()"></button></div>
 <article></article><div id="outline" hidden></div>
 </section>
@@ -40,6 +41,7 @@
 <button class="primary" onclick="generate()">用示例视频体验</button></div>
 <div id="loading" hidden><p></p><progress max="100"></progress><p>正在模拟处理，未调用云端服务。</p></div></dialog>
 <dialog id="help"><button data-i="x" title="关闭" onclick="help.close()"></button><h2>体验帧记</h2><p>点击蓝色时间戳回看视频。点开「转写原文」可搜索并定位原话。直接点击笔记修改内容，选中文字可以加粗。按 Ctrl + K 搜索历史笔记。</p><p>示例播放使用无声风景图片。内置笔记的修改保存在当前浏览器，导入的视频和对应笔记仅本次打开有效，请及时导出。</p><p>示例配图来自 Unsplash，图标来自 Lucide。</p></dialog>
-<div id="format" hidden><button onclick="formatText('bold')"><b>B</b></button><button onclick="formatText('italic')"><em>I</em></button><button onclick="formatText('removeFormat')">清除格式</button></div>
-<div id="toast" role="status" hidden></div>
+<div id="format"><button onclick="formatText('bold')"><b>B</b></button><button onclick="formatText('italic')"><em>I</em></button><button onclick="formatText('removeFormat')">清除格式</button></div>
+<div id="toast" role="status"></div>
+<div class="sr-announce" aria-live="assertive" aria-atomic="true" id="announce"></div>
 <script src="icons.js"></script><script src="samples.js"></script><script src="app.js"></script>
