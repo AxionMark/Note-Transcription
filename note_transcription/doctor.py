@@ -10,7 +10,7 @@ import sys
 from dataclasses import dataclass
 from pathlib import Path
 
-from .config import KEY_NAME, describe_key, find_api_key
+from .config import Provider, describe_key, find_api_key, load_provider
 
 
 @dataclass(frozen=True)
@@ -105,26 +105,52 @@ def _check_data_dir(base_dir: Path) -> Check:
     return Check("数据目录", True, f"{base_dir}（已导入 {projects} 个视频）")
 
 
-def _check_key(base_dir: Path) -> Check:
-    value, source = find_api_key(base_dir)
-    if value is None:
+def _check_provider(provider: Provider) -> Check:
+    reachable = provider.base_url.startswith(("http://", "https://"))
+    if not reachable:
         return Check(
-            KEY_NAME,
+            "转写服务",
             False,
-            "没找到",
-            "去 https://console.groq.com/keys 建一个 key，照 .env.example 复制成 .env 填进去。只影响转写。",
+            f"接口地址不合法：{provider.base_url}",
+            "NT_ASR_BASE_URL 要写成 http:// 或 https:// 开头的完整地址。",
             blocks_transcribe=True,
         )
-    return Check(KEY_NAME, True, f"{describe_key(value)}  来源 {source}")
+    megabytes = provider.max_bytes // (1024 * 1024)
+    minutes = provider.max_seconds // 60
+    return Check(
+        "转写服务",
+        True,
+        f"{provider.label}  {provider.model}  {provider.base_url}  单次上限 {megabytes} MB/{minutes} 分钟",
+    )
+
+
+def _check_key(base_dir: Path, provider: Provider) -> Check:
+    value, source = find_api_key(provider, base_dir)
+    if value is None:
+        where = (
+            f"去 {provider.key_page} 建一个 key"
+            if provider.key_page
+            else "在你配置的转写服务里建一个 key"
+        )
+        return Check(
+            "转写 API key",
+            False,
+            "没找到",
+            f"{where}，照 .env.example 复制成 .env 填进去。只影响转写。",
+            blocks_transcribe=True,
+        )
+    return Check("转写 API key", True, f"{describe_key(value)}  来源 {source}")
 
 
 def run(base_dir: Path) -> list[Check]:
+    provider = load_provider(base_dir)
     checks = [
         _check_python(),
         _check_binary("ffmpeg"),
         _check_binary("ffprobe"),
         *_check_encoders(),
         _check_data_dir(base_dir),
-        _check_key(base_dir),
+        _check_provider(provider),
+        _check_key(base_dir, provider),
     ]
     return checks

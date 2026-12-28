@@ -26,12 +26,17 @@ class DoctorTest(unittest.TestCase):
     def setUp(self) -> None:
         self.tmp = Path(tempfile.mkdtemp(prefix="nt-doctor-"))
         self.addCleanup(shutil.rmtree, self.tmp, True)
+        import os
+
+        for name in ("NT_ASR_API_KEY", "SILICONFLOW_API_KEY", "NT_ASR_BASE_URL", "NT_ASR_MODEL"):
+            os.environ.pop(name, None)
         self.environ = mock.patch.dict("os.environ", {}, clear=False)
         self.environ.start()
         self.addCleanup(self.environ.stop)
-        import os
-
-        os.environ.pop("GROQ_API_KEY", None)
+        # 不把开发机仓库里的 .env 卷进用例。
+        cwd = mock.patch("note_transcription.config.Path.cwd", return_value=self.tmp / "空目录")
+        cwd.start()
+        self.addCleanup(cwd.stop)
 
     def test_ready_machine_passes(self):
         if shutil.which("ffmpeg") is None:
@@ -50,7 +55,7 @@ class DoctorTest(unittest.TestCase):
 
     def test_key_from_env_file_is_masked(self):
         secret = "本地测试用的假密钥-abcdef123456"
-        (self.tmp / ".env").write_text(f"GROQ_API_KEY={secret}\n", encoding="utf-8")
+        (self.tmp / ".env").write_text(f"NT_ASR_API_KEY={secret}\n", encoding="utf-8")
         code, text = run_doctor(self.tmp)
         self.assertEqual(code, 0)
         self.assertIn("已配置", text)
@@ -61,10 +66,37 @@ class DoctorTest(unittest.TestCase):
     def test_key_from_environment_variable(self):
         import os
 
-        os.environ["GROQ_API_KEY"] = "另一个本地测试假密钥-9999"
+        os.environ["SILICONFLOW_API_KEY"] = "另一个本地测试假密钥-9999"
         code, text = run_doctor(self.tmp)
         self.assertEqual(code, 0)
-        self.assertIn("来源 环境变量", text)
+        self.assertIn("来源 环境变量（SILICONFLOW_API_KEY）", text)
+
+    def test_default_provider_is_reachable_from_china(self):
+        _, text = run_doctor(self.tmp)
+        self.assertIn("硅基流动", text)
+        self.assertIn("FunAudioLLM/SenseVoiceSmall", text)
+        self.assertIn("https://api.siliconflow.cn/v1", text)
+        self.assertIn("50 MB", text)
+
+    def test_provider_can_be_swapped_by_config(self):
+        env = "NT_ASR_BASE_URL=https://asr.example.com/v1/\nNT_ASR_MODEL=Some/Whisper-Large\n"
+        (self.tmp / ".env").write_text(env, encoding="utf-8")
+        code, text = run_doctor(self.tmp)
+        self.assertEqual(code, 0)
+        self.assertIn("https://asr.example.com/v1", text)
+        self.assertIn("Some/Whisper-Large", text)
+        self.assertIn("自定义服务", text)
+        self.assertIn("25 MB", text)
+        self.assertNotIn("api.siliconflow.cn", text)
+
+    def test_invalid_base_url_only_blocks_transcribe(self):
+        import os
+
+        os.environ["NT_ASR_BASE_URL"] = "api.example.com/v1"
+        code, text = run_doctor(self.tmp)
+        self.assertEqual(code, 0)
+        self.assertIn("接口地址不合法", text)
+        self.assertIn("转写还差", text)
 
     def test_data_dir_unwritable_is_reported(self):
         blocked = self.tmp / "被占用的目录"
