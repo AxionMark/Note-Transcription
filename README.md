@@ -87,6 +87,8 @@ NT_ASR_MODEL=FunAudioLLM/SenseVoiceSmall
 
 生成笔记默认复用同一把 key 和同一家服务，要分开就设 `NT_LLM_BASE_URL` / `NT_LLM_MODEL` / `NT_LLM_API_KEY`。时间标记由程序按切片位置算出来，不依赖服务商返回时间戳，换服务不会让时间点失效。
 
+要换成 Anthropic 官方接口，设 `NT_LLM_PROVIDER=anthropic`（默认 `openai`），key 填 `NT_LLM_API_KEY` 或 `ANTHROPIC_API_KEY`，模型默认 `claude-sonnet-5-6`，可用 `NT_LLM_MODEL` 改。两条路径都用标准库直接发请求，不用装 SDK。
+
 ## 已知边界
 
 - 时间标记对齐到片段起点（一段约 25 秒），不是逐字对齐。
@@ -97,7 +99,7 @@ NT_ASR_MODEL=FunAudioLLM/SenseVoiceSmall
 ## 开发
 
 ```bash
-python -m unittest discover -s tests    # 117 项，全标准库，跑约 90 秒
+python -m unittest discover -s tests    # 121 项，全标准库，跑约 90 秒
 ```
 
 `demo/index.html` 是最早的静态交互稿，现在的行为以本文档和代码为准。设计取舍见 [docs/决策记录.md](docs/决策记录.md)，接手须知见 [docs/交接文档.md](docs/交接文档.md)。

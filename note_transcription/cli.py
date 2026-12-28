@@ -233,7 +233,7 @@ def _print_note_plan(provider: LlmProvider, segments: list[dict]) -> None:
     used = [segment for segment in segments if segment["text"].strip()]
     chars = sum(len(segment["text"]) for segment in used)
     print(f"  服务商    {provider.label}  {provider.model}")
-    print(f"  发送到    {provider.base_url}/chat/completions")
+    print(f"  发送到    {llm.endpoint(provider)}")
     print(f"  片段      {len(used)}/{len(segments)} 段有文本")
     print(f"  送出字数  {chars} 字")
 
@@ -251,7 +251,10 @@ def cmd_note(args: argparse.Namespace) -> int:
     if note_file.exists() and not args.force:
         raise UserError(f"笔记已存在：{note_file}。要重写加 --force。")
 
-    provider = load_llm_provider(base_dir)
+    try:
+        provider = load_llm_provider(base_dir)
+    except ValueError as exc:
+        raise UserError(str(exc)) from exc
     print(f"生成笔记 {video_path.name}")
     try:
         segments = load_segments(project)
@@ -266,10 +269,14 @@ def cmd_note(args: argparse.Namespace) -> int:
                 if provider.key_page
                 else "在你配置的语言模型服务里建一个"
             )
+            example = "sk-ant-你的key" if provider.api == "anthropic" else "sk-你的key"
+            if provider.api == "anthropic":
+                fallback = f"（也可以写进 {provider.key_names[1]}）"
+            else:
+                fallback = f"，没有单独的模型 key 就复用转写那把（{provider.key_names[1]}）"
             raise UserError(
                 f"没找到语言模型用的 API key。{describe_key_search(provider, base_dir)}"
-                f"在数据目录的 {base_dir / '.env'} 里写一行 {provider.key_names[0]}=sk-你的key，"
-                f"没有单独的模型 key 就复用转写那把（{provider.key_names[1]}），{where}。"
+                f"在数据目录的 {base_dir / '.env'} 里写一行 {provider.key_names[0]}={example}{fallback}，{where}。"
             )
         _print_note_plan(provider, segments)
         print(f"  API key   {describe_key(api_key)}  来源 {key_source}\n")

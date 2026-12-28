@@ -1,4 +1,4 @@
-"""调用 OpenAI 兼容的 /chat/completions，只用标准库。见决策记录第 5 节。"""
+"""调用语言模型写笔记：OpenAI 兼容 /chat/completions 与 Anthropic /messages，只用标准库。见决策记录第 5 节。"""
 
 from __future__ import annotations
 
@@ -10,6 +10,12 @@ import urllib.request
 from .asr import RETRY_STATUS, error_detail
 from .config import LlmProvider
 
+ANTHROPIC_VERSION = "2023-06-01"
+EMPTY_REPLY = (
+    "模型返回了空内容。多半是 NT_LLM_MODEL 指向的模型不接受这个请求，"
+    "或者 max_tokens 太小，换一个模型再试。"
+)
+
 
 class LlmError(Exception):
     """网络、鉴权或响应格式的问题，消息里不出现 key。"""
@@ -19,28 +25,73 @@ class LlmRetry(Exception):
     """值得再试一次的临时故障。"""
 
 
+def endpoint(provider: LlmProvider) -> str:
+    """两种接入路径共用 provider.base_url 配置，只是端点不同。"""
+    if provider.api == "anthropic":
+        return provider.base_url.rstrip("/") + "/messages"
+    return provider.base_url.rstrip("/") + "/chat/completions"
+
+
+def _split_system(messages: list[dict]) -> tuple[str, list[dict]]:
+    """Anthropic 的 system 是顶层字段，messages 里只能出现 user / assistant。"""
+    system = "\n\n".join(
+        message["content"]
+        for message in messages
+        if message.get("role") == "system" and message.get("content")
+    )
+    rest = [
+        {"role": message["role"], "content": message["content"]}
+        for message in messages
+        if message.get("role") != "system"
+    ]
+    return system, rest
+
+
 def build_request(provider: LlmProvider, messages: list[dict], temperature: float) -> bytes:
-    return json.dumps(
-        {
+    if provider.api == "anthropic":
+        system, rest = _split_system(messages)
+        payload: dict = {
+            "model": provider.model,
+            "messages": rest,
+            "temperature": temperature,
+            "max_tokens": provider.max_tokens,
+            "stream": False,
+        }
+        if system:
+            payload["system"] = system
+    elif provider.api == "openai":
+        payload = {
             "model": provider.model,
             "messages": messages,
             "temperature": temperature,
             "max_tokens": provider.max_tokens,
             "stream": False,
-        },
-        ensure_ascii=False,
-    ).encode("utf-8")
+        }
+    else:
+        raise LlmError(f"不认识的语言模型接口类型：{provider.api}")
+    return json.dumps(payload, ensure_ascii=False).encode("utf-8")
 
 
-def _post(url: str, api_key: str, body: bytes, timeout: float) -> dict:
+def _headers(provider: LlmProvider, api_key: str) -> dict[str, str]:
+    if provider.api == "anthropic":
+        return {
+            "x-api-key": api_key,
+            "anthropic-version": ANTHROPIC_VERSION,
+            "Content-Type": "application/json",
+            "User-Agent": "note-transcription",
+        }
+    return {
+        "Authorization": f"Bearer {api_key}",
+        "Content-Type": "application/json",
+        "User-Agent": "note-transcription",
+    }
+
+
+def _post(provider: LlmProvider, url: str, api_key: str, body: bytes, timeout: float) -> dict:
     request = urllib.request.Request(
         url,
         data=body,
-        headers={
-            "Authorization": f"Bearer {api_key}",
-            "Content-Type": "application/json",
-            "User-Agent": "note-transcription",
-        },
+        headers=_headers(provider, api_key),
         method="POST",
     )
     try:
@@ -57,9 +108,26 @@ def _post(url: str, api_key: str, body: bytes, timeout: float) -> dict:
         raise LlmRetry(f"请求没跑通：{exc}") from exc
 
 
-def _extract(payload: dict) -> str:
+def _extract_anthropic(payload: dict) -> str:
+    blocks = payload.get("content")
+    if not isinstance(blocks, list) or not blocks:
+        fields = ", ".join(sorted(payload)) if payload else "无"
+        raise LlmError(f"响应里没有 content，这个服务商可能不兼容（收到字段：{fields}）")
+    content = "".join(
+        block["text"]
+        for block in blocks
+        if isinstance(block, dict) and block.get("type") == "text" and isinstance(block.get("text"), str)
+    )
+    if not content.strip():
+        raise LlmError(EMPTY_REPLY)
+    return content
+
+
+def _extract(payload: dict, api: str) -> str:
     if not isinstance(payload, dict):
         raise LlmError(f"响应不是一个 JSON 对象，而是 {type(payload).__name__}")
+    if api == "anthropic":
+        return _extract_anthropic(payload)
     choices = payload.get("choices")
     if not isinstance(choices, list) or not choices or not isinstance(choices[0], dict):
         fields = ", ".join(sorted(payload)) if isinstance(payload, dict) else "无"
@@ -68,10 +136,7 @@ def _extract(payload: dict) -> str:
     if content is None or not isinstance(content, str):
         raise LlmError(f"choices[0].message.content 不是字符串，而是 {type(content).__name__}")
     if not content.strip():
-        raise LlmError(
-            "模型返回了空内容。多半是 NT_LLM_MODEL 指向的模型不接受这个请求，"
-            "或者 max_tokens 太小，换一个模型再试。"
-        )
+        raise LlmError(EMPTY_REPLY)
     return content
 
 
@@ -86,20 +151,23 @@ def chat(
     sleep=time.sleep,
 ) -> str:
     """把消息交给服务商，返回模型写的 Markdown 原文。"""
+    if provider.api not in ("openai", "anthropic"):
+        raise LlmError(f"不认识的语言模型接口类型：{provider.api}")
     if not provider.base_url.startswith(("http://", "https://")):
         raise LlmError(f"接口地址不合法：{provider.base_url}")
     if not api_key:
-        raise LlmError("没有语言模型 API key，填进 .env 的 NT_LLM_API_KEY 或 NT_ASR_API_KEY。")
+        names = " 或 ".join(provider.key_names)
+        raise LlmError(f"没有语言模型 API key，填进 .env 的 {names}。")
 
-    url = provider.base_url.rstrip("/") + "/chat/completions"
+    url = endpoint(provider)
     body = build_request(provider, messages, temperature)
     payload: dict = {}
     for attempt in range(1, attempts + 1):
         try:
-            payload = _post(url, api_key, body, timeout)
+            payload = _post(provider, url, api_key, body, timeout)
             break
         except LlmRetry as exc:
             if attempt == attempts:
                 raise LlmError(f"重试 {attempts} 次仍失败：{exc}") from exc
             sleep(backoff * attempt)
-    return _extract(payload)
+    return _extract(payload, provider.api)

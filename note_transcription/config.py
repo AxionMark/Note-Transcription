@@ -48,6 +48,8 @@ class LlmProvider:
     key_names: tuple[str, ...]
     key_page: str
     max_tokens: int
+    # openai = /chat/completions；anthropic = /messages。两种情况都只用标准库直连。
+    api: str = "openai"
 
 
 # 笔记生成默认复用转写那把 key：同一家服务商，用户只配一次就能跑完整条链路。
@@ -67,6 +69,18 @@ CUSTOM_LLM_PROVIDER = LlmProvider(
     key_names=("NT_LLM_API_KEY", "NT_ASR_API_KEY"),
     key_page="",
     max_tokens=DEFAULT_LLM_PROVIDER.max_tokens,
+)
+
+# Anthropic 走 Messages API（决策记录 §5 的第二条接入路径）。不引入官方 SDK，
+# 保持运行时零第三方依赖。模型按 2026-12 模型列表取中档 Sonnet，可用 NT_LLM_MODEL 覆盖。
+ANTHROPIC_LLM_PROVIDER = LlmProvider(
+    label="Anthropic",
+    base_url="https://api.anthropic.com/v1",
+    model="claude-sonnet-5-6",
+    key_names=("NT_LLM_API_KEY", "ANTHROPIC_API_KEY"),
+    key_page="https://console.anthropic.com/settings/keys",
+    max_tokens=4096,
+    api="anthropic",
 )
 
 
@@ -132,10 +146,21 @@ def load_provider(base_dir: Path, cwd: Path | None = None) -> Provider:
 
 def load_llm_provider(base_dir: Path, cwd: Path | None = None) -> LlmProvider:
     """笔记生成用的语言模型，配置项与转写分开，默认同一家服务商。"""
-    provider = DEFAULT_LLM_PROVIDER
+    api, _ = setting("NT_LLM_PROVIDER", base_dir, cwd)
+    name = (api or "openai").strip().lower()
+    if name == "anthropic":
+        provider = ANTHROPIC_LLM_PROVIDER
+    elif name == "openai":
+        provider = DEFAULT_LLM_PROVIDER
+    else:
+        raise ValueError(f"NT_LLM_PROVIDER={api!r} 不认识，只能填 openai（默认）或 anthropic。")
     base_url, _ = setting("NT_LLM_BASE_URL", base_dir, cwd)
     if base_url and base_url.rstrip("/") != provider.base_url:
-        provider = replace(CUSTOM_LLM_PROVIDER, base_url=base_url.rstrip("/"))
+        if provider.api == "anthropic":
+            # 换地址仍按 Anthropic 协议发 /messages，不把转写服务商的 key 带过去。
+            provider = replace(provider, base_url=base_url.rstrip("/"), label="自定义服务")
+        else:
+            provider = replace(CUSTOM_LLM_PROVIDER, base_url=base_url.rstrip("/"))
     model, _ = setting("NT_LLM_MODEL", base_dir, cwd)
     if model:
         provider = replace(provider, model=model)
