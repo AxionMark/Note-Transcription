@@ -55,6 +55,7 @@ COPY: dict[str, tuple[str, str]] = {
     "tools.export": ("下载 Markdown", "Download Markdown"),
     "tools.copy": ("复制 Markdown", "Copy Markdown"),
     "tools.follow": ("跟随播放", "Follow playback"),
+    "tools.speed": ("播放速度", "Playback speed"),
     "tools.focus": ("专注模式", "Focus mode"),
     "tools.edit_tip": (
         '保存只改 note.md，第一次保存会把原文留成 <code>{backup}</code>。时间标记写成 '

@@ -516,6 +516,7 @@ def page_html(project: Project, lang: str = i18n.DEFAULT) -> str:
     return _shell(
         f'{summary["name"]} · {i18n.BRAND}',
         f'{head}<main class="split"><section class="player">{video}'
+        f'<button id="speed" type="button" title="{_copy("tools.speed", lang)}">1×</button>'
         f'<details id="source"><summary>{_copy("project.source", lang)}</summary>'
         f'<div class="find"><input id="query" type="search" placeholder="{_copy("project.find", lang)}" autocomplete="off">'
         f'<span id="hits"></span><button id="follow" type="button" aria-pressed="true">{_copy("tools.follow", lang)}</button></div>'

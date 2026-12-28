@@ -302,6 +302,23 @@ video {
   border-radius: 8px;
 }
 
+#speed {
+  margin-top: 8px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  padding: 5px 10px;
+  background: #fff;
+  color: inherit;
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+}
+
+#speed:hover {
+  border-color: var(--link);
+  color: var(--link);
+}
+
 #source {
   margin-top: 12px;
   border: 1px solid var(--line);
