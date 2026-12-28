@@ -32,7 +32,7 @@ class AsrRetry(Exception):
     """值得再试一次的临时故障。"""
 
 
-def _error_detail(payload: bytes) -> str:
+def error_detail(payload: bytes) -> str:
     raw = payload.decode("utf-8", "replace").strip()
     text = raw
     try:
@@ -89,7 +89,7 @@ def _post(url: str, api_key: str, body: bytes, boundary: str, timeout: float) ->
         with urllib.request.urlopen(request, timeout=timeout) as response:
             return json.loads(response.read().decode("utf-8"))
     except urllib.error.HTTPError as exc:
-        detail = _error_detail(exc.read())
+        detail = error_detail(exc.read())
         if exc.code in RETRY_STATUS:
             raise AsrRetry(f"接口返回 {exc.code}：{detail}") from exc
         raise AsrError(f"接口返回 {exc.code}：{detail}") from exc

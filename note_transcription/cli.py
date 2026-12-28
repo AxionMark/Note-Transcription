@@ -9,8 +9,17 @@ import unicodedata
 from pathlib import Path
 
 from . import __version__
-from .config import describe_key, describe_key_search, find_api_key, load_provider
+from . import llm
+from .config import (
+    LlmProvider,
+    describe_key,
+    describe_key_search,
+    find_api_key,
+    load_llm_provider,
+    load_provider,
+)
 from .doctor import run as run_checks
+from .note import NOTE_FILE, NoteError, generate as generate_note, load_segments
 from .probe import ProbeError, probe
 from .storage import TRANSCRIPT_FILE, Project, build_record, data_dir, now_stamp, open_project
 from .transcode import TranscodeError, artifacts_exist, prepare
@@ -219,6 +228,78 @@ def cmd_transcribe(args: argparse.Namespace) -> int:
     return 0
 
 
+def _print_note_plan(provider: LlmProvider, segments: list[dict]) -> None:
+    used = [segment for segment in segments if segment["text"].strip()]
+    chars = sum(len(segment["text"]) for segment in used)
+    print(f"  服务商    {provider.label}  {provider.model}")
+    print(f"  发送到    {provider.base_url}/chat/completions")
+    print(f"  片段      {len(used)}/{len(segments)} 段有文本")
+    print(f"  送出字数  {chars} 字")
+
+
+def cmd_note(args: argparse.Namespace) -> int:
+    video_path = resolve_video_arg(args.video)
+    base_dir = data_dir(args.data_dir)
+    project = open_project(video_path, base_dir)
+    record = project.read_source()
+    if record is None:
+        raise UserError(f'这个视频还没导入。先运行：nt import "{video_path}"')
+    if not (project.root / TRANSCRIPT_FILE).is_file():
+        raise UserError(f'还没有转写结果。先运行：nt transcribe "{video_path}"')
+    note_file = project.root / NOTE_FILE
+    if note_file.exists() and not args.force:
+        raise UserError(f"笔记已存在：{note_file}。要重写加 --force。")
+
+    provider = load_llm_provider(base_dir)
+    print(f"生成笔记 {video_path.name}")
+    try:
+        segments = load_segments(project)
+        if args.dry_run:
+            _print_note_plan(provider, segments)
+            print("\n只出计划，没有联网。")
+            return 0
+        api_key, key_source = find_api_key(provider, base_dir)
+        if api_key is None:
+            where = (
+                f"去 {provider.key_page} 建一个"
+                if provider.key_page
+                else "在你配置的语言模型服务里建一个"
+            )
+            raise UserError(
+                f"没找到语言模型用的 API key。{describe_key_search(provider, base_dir)}"
+                f"照 .env.example 复制成 .env，填进数据目录的 {base_dir / '.env'}，{where}。"
+            )
+        _print_note_plan(provider, segments)
+        print(f"  API key   {describe_key(api_key)}  来源 {key_source}\n")
+        result = generate_note(project, provider, api_key)
+    except llm.LlmError as exc:
+        raise UserError(f"笔记生成失败：{exc}\n已有的笔记和转写原文都没有被动过。") from exc
+    except NoteError as exc:
+        raise UserError(str(exc)) from exc
+
+    project.write_text(NOTE_FILE, result.markdown)
+    record["updated_at"] = now_stamp()
+    record.setdefault("artifacts", {})[
+        "note"
+    ] = {
+        "file": NOTE_FILE,
+        "size_bytes": note_file.stat().st_size,
+        "citations": result.citations,
+        "model": provider.model,
+        "generated_at": now_stamp(),
+    }
+    project.write_source(record)
+
+    print(f"已生成笔记 {video_path.name}")
+    print(f"  时间标记  {result.citations} 处")
+    print(f"  文件      {note_file}  {format_size(note_file.stat().st_size)}")
+    head = next((line for line in result.markdown.splitlines() if line.strip()), "")
+    print(f"  首行      {head[:40] if head else '（空）'}")
+    for warning in result.warnings:
+        print(f"  提示      {warning}")
+    return 0
+
+
 def format_size(num_bytes: int) -> str:
     if num_bytes < 1024:
         return f"{num_bytes} B"
@@ -291,6 +372,13 @@ def build_parser() -> argparse.ArgumentParser:
     transcribe.add_argument("--force", action="store_true", help="忽略缓存，所有片段重新上传")
     transcribe.add_argument("--dry-run", action="store_true", help="只打印切片计划，不联网")
     transcribe.set_defaults(handler=cmd_transcribe)
+
+    note = sub.add_parser("note", help="把转写交给语言模型生成 note.md，时间标记由程序填写")
+    note.add_argument("video", help="已转写的本地视频文件路径")
+    note.add_argument("--data-dir", help=DATA_DIR_HELP)
+    note.add_argument("--force", action="store_true", help="已有 note.md 时仍然重写")
+    note.add_argument("--dry-run", action="store_true", help="只打印将发送的内容，不联网")
+    note.set_defaults(handler=cmd_note)
     return parser
 
 

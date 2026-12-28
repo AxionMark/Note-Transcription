@@ -91,15 +91,16 @@ class Project:
             return None
         return json.loads(path.read_text(encoding="utf-8"))
 
-    def write_json(self, name: str, payload: dict) -> None:
+    def write_text(self, name: str, payload: str) -> None:
+        """全项目唯一的落盘写入：先写临时文件再改名，中断不会留下半份文件。"""
         self.root.mkdir(parents=True, exist_ok=True)
         target = self.root / name
         temp = target.with_name(target.name + ".tmp")
-        temp.write_text(
-            json.dumps(payload, ensure_ascii=False, indent=2) + "\n",
-            encoding="utf-8",
-        )
+        temp.write_text(payload, encoding="utf-8")
         os.replace(temp, target)
+
+    def write_json(self, name: str, payload: dict) -> None:
+        self.write_text(name, json.dumps(payload, ensure_ascii=False, indent=2) + "\n")
 
     def read_source(self) -> dict | None:
         return self.read_json(SOURCE_FILE)

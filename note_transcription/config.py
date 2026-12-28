@@ -40,6 +40,39 @@ CUSTOM_PROVIDER = Provider(
 )
 
 
+@dataclass(frozen=True)
+class LlmProvider:
+    label: str
+    base_url: str
+    model: str
+    key_names: tuple[str, ...]
+    key_page: str
+    max_tokens: int
+
+
+# 笔记生成默认复用转写那把 key：同一家服务商，用户只配一次就能跑完整条链路。
+DEFAULT_LLM_PROVIDER = LlmProvider(
+    label="硅基流动",
+    base_url="https://api.siliconflow.cn/v1",
+    model="deepseek-ai/DeepSeek-V3",
+    key_names=("NT_LLM_API_KEY", "NT_ASR_API_KEY", "SILICONFLOW_API_KEY"),
+    key_page="https://cloud.siliconflow.cn/account/ak",
+    max_tokens=4096,
+)
+
+CUSTOM_LLM_PROVIDER = LlmProvider(
+    label="自定义服务",
+    base_url="",
+    model=DEFAULT_LLM_PROVIDER.model,
+    key_names=("NT_LLM_API_KEY", "NT_ASR_API_KEY"),
+    key_page="",
+    max_tokens=DEFAULT_LLM_PROVIDER.max_tokens,
+)
+
+
+AnyProvider = Provider | LlmProvider
+
+
 def read_env_file(path: Path) -> dict[str, str]:
     values: dict[str, str] = {}
     for raw in path.read_text(encoding="utf-8").splitlines():
@@ -63,7 +96,7 @@ def env_labels(base_dir: Path, cwd: Path | None = None) -> list[tuple[str, Path]
     return ordered
 
 
-def describe_key_search(provider: Provider, base_dir: Path, cwd: Path | None = None) -> str:
+def describe_key_search(provider: AnyProvider, base_dir: Path, cwd: Path | None = None) -> str:
     """没找到 key 时说清查过哪些位置，否则用户会以为已经填好的 key 凭空消失了。"""
     spots = "、".join(
         f"{label} {path}（{'文件里没有这个变量' if path.is_file() else '文件不存在'}）"
@@ -97,7 +130,19 @@ def load_provider(base_dir: Path, cwd: Path | None = None) -> Provider:
     return provider
 
 
-def find_api_key(provider: Provider, base_dir: Path, cwd: Path | None = None) -> tuple[str | None, str]:
+def load_llm_provider(base_dir: Path, cwd: Path | None = None) -> LlmProvider:
+    """笔记生成用的语言模型，配置项与转写分开，默认同一家服务商。"""
+    provider = DEFAULT_LLM_PROVIDER
+    base_url, _ = setting("NT_LLM_BASE_URL", base_dir, cwd)
+    if base_url and base_url.rstrip("/") != provider.base_url:
+        provider = replace(CUSTOM_LLM_PROVIDER, base_url=base_url.rstrip("/"))
+    model, _ = setting("NT_LLM_MODEL", base_dir, cwd)
+    if model:
+        provider = replace(provider, model=model)
+    return provider
+
+
+def find_api_key(provider: AnyProvider, base_dir: Path, cwd: Path | None = None) -> tuple[str | None, str]:
     for name in provider.key_names:
         value, source = setting(name, base_dir, cwd)
         if value:
