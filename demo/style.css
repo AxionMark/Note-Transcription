@@ -840,17 +840,20 @@ article .summary summary::-webkit-details-marker { display: none }
 #outline button {
   display: block;
   width: 100%;
-  padding: 5px 20px;
-  font-size: var(--fs-sm);
-  color: var(--t-lo);
+  padding: 6px 20px;
+  font-family: var(--font-display);
+  font-size: var(--fs-md);
+  font-weight: 500;
+  color: var(--t-mid);
   text-align: left;
   cursor: pointer;
+  line-height: 1.4;
   transition: color var(--dur-q), background var(--dur-q);
   border-left: 2px solid transparent;
 }
 
 #outline button:hover { color: var(--t-hi); background: var(--s-hover) }
-#outline button.active { color: var(--a-txt); border-left-color: var(--a-def) }
+#outline button.active { color: var(--a-txt); font-weight: 600; border-left-color: var(--a-def) }
 
 /* ── Dialogs ─────────────────────────────────────────────────── */
 dialog {
