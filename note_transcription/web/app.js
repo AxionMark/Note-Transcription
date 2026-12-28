@@ -246,6 +246,19 @@ if (importer && importOpen) {
   if (importClose) importClose.addEventListener("click", () => importer.close());
 }
 
+const sidebarToggle = document.querySelector(".sidebar-toggle");
+if (sidebarToggle) {
+  const collapsed = localStorage.getItem("nt-sidebar") === "closed";
+  document.body.classList.toggle("sidebar-collapsed", collapsed);
+  sidebarToggle.addEventListener("click", () => {
+    const closed = document.body.classList.toggle("sidebar-collapsed");
+    localStorage.setItem("nt-sidebar", closed ? "closed" : "open");
+    sidebarToggle.setAttribute("aria-label", closed ? "展开侧栏" : "收起侧栏");
+    sidebarToggle.textContent = closed ? "›" : "‹";
+  });
+  if (collapsed) sidebarToggle.textContent = "›";
+}
+
 if (drop && pick && up) {
   drop.addEventListener("dragover", (event) => {
     event.preventDefault();

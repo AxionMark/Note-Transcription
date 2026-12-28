@@ -29,6 +29,7 @@ COPY: dict[str, tuple[str, str]] = {
     "nav.recent": ("最近打开", "Recently opened"),
     "nav.videos": ("全部视频", "All videos"),
     "nav.settings": ("设置", "Settings"),
+    "nav.import": ("导入视频", "Import video"),
     # ------------------------------------------------------------ 项目页
     "step.prepare": ("准备素材", "Prepare media"),
     "step.transcribe": ("转写", "Transcribe"),

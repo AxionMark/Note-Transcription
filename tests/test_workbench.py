@@ -96,6 +96,11 @@ class RoutingTest(WorkbenchTest):
         self.assertIn('class="sidebar"', body)
         self.assertIn("最近打开", body)
         self.assertIn("全部视频", body)
+        self.assertIn('class="sidebar-toggle"', body)
+
+    def test_recent_view_limits_to_five_latest_projects(self):
+        body = self.text("/?view=recent")
+        self.assertIn("最近打开", body)
 
     def test_serve_starts_in_an_empty_directory_and_offers_the_drop(self):
         server, thread = start_server(workbench.serve(self.tmp / "别的目录", 0))

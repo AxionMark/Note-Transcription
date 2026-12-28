@@ -273,7 +273,8 @@ class WorkbenchHandler(BaseHTTPRequestHandler):
         )
         try:
             if path == "/":
-                return self._page(index_html(self.root_dir, self.lang))
+                view = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query).get("view", ["notes"])[0]
+                return self._page(index_html(self.root_dir, self.lang, view))
             if path.startswith("/lang/"):
                 return self._set_lang(path[len("/lang/") :])
             if path.startswith("/static/"):
@@ -423,9 +424,12 @@ def _copy(key: str, lang: str, **fmt) -> str:
     return i18n.t(key, lang, **fmt)
 
 
-def index_html(base_dir: Path, lang: str = i18n.DEFAULT) -> str:
+def index_html(base_dir: Path, lang: str = i18n.DEFAULT, view: str = "notes") -> str:
+    projects = sorted(list_projects(base_dir), key=lambda item: item.root.stat().st_mtime, reverse=True)
+    if view == "recent":
+        projects = projects[:5]
     rows = []
-    for project in list_projects(base_dir):
+    for project in projects:
         summary = summarize(project, lang)
         if summary is None:
             continue
@@ -455,6 +459,7 @@ def index_html(base_dir: Path, lang: str = i18n.DEFAULT) -> str:
         f'<input id="history-query" type="search" placeholder="{_copy("index.search", lang)}" autocomplete="off">'
         f'<div id="history-empty" class="empty" hidden>{_copy("index.empty", lang)}</div>{body}</main>',
         lang,
+        nav_view=view,
     )
 
 
@@ -671,21 +676,23 @@ def _lang_link(lang: str) -> str:
     return f'<a class="lang" href="/lang/{other}" rel="nofollow">{_copy("lang.link", lang)}</a>'
 
 
-def _shell(title: str, body: str, lang: str = i18n.DEFAULT) -> str:
+def _shell(title: str, body: str, lang: str = i18n.DEFAULT, nav_view: str = "notes") -> str:
     chosen = i18n.resolve(lang)
     data = {"lang": chosen, "copy": i18n.client_copy(chosen)}
     if DESKTOP is not None:
         # 退出令牌只交给本机页面：服务只听 127.0.0.1，别的网站读不到这段脚本。
         data["quit"] = DESKTOP.token
     boot = json.dumps(data, ensure_ascii=False)
+    active = {"notes": "", "recent": "", "all": ""}
+    active[nav_view if nav_view in active else "notes"] = ' class="selected"'
     sidebar = (
         '<aside class="sidebar">'
-        f'<a class="brand" href="/"><strong>{escape(i18n.BRAND)}</strong></a>'
-        f'<a class="import-link" href="/">＋ {_copy("index.drop", lang)}</a>'
+        f'<div class="brand"><a href="/"><strong>{escape(i18n.BRAND)}</strong></a><button type="button" class="sidebar-toggle" aria-label="收起侧栏">‹</button></div>'
+        f'<a class="import-link" href="/">＋ {_copy("nav.import", lang)}</a>'
         '<nav class="sidebar-nav">'
-        f'<a class="selected" href="/">{_copy("index.title", lang)}</a>'
-        f'<a href="/?view=recent">{_copy("nav.recent", lang)}</a>'
-        f'<a href="/?view=all">{_copy("nav.videos", lang)}</a>'
+        f'<a{active["notes"]} href="/">{_copy("index.title", lang)}</a>'
+        f'<a{active["recent"]} href="/?view=recent">{_copy("nav.recent", lang)}</a>'
+        f'<a{active["all"]} href="/?view=all">{_copy("nav.videos", lang)}</a>'
         f'<span class="disabled">{_copy("nav.settings", lang)}</span>'
         '</nav></aside>'
     )
