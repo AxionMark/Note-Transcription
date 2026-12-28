@@ -40,6 +40,12 @@ if (id) {
 }
 if (query) query.addEventListener("input", () => render(query.value));
 if (historyQuery) historyQuery.addEventListener("input", () => filterHistory(historyQuery.value));
+document.addEventListener("keydown", (event) => {
+  if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "k") {
+    event.preventDefault();
+    (historyQuery || query)?.focus();
+  }
+});
 if (followButton) followButton.addEventListener("click", toggleFollow);
 if (speedButton) speedButton.addEventListener("click", toggleSpeed);
 if (muteButton) muteButton.addEventListener("click", toggleMute);
