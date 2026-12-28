@@ -5,9 +5,11 @@ from __future__ import annotations
 import argparse
 import os
 import sys
+import unicodedata
 from pathlib import Path
 
 from . import __version__
+from .doctor import run as run_checks
 from .probe import ProbeError, probe
 from .storage import Project, build_record, data_dir, open_project
 from .transcode import TranscodeError, artifacts_exist, prepare
@@ -15,6 +17,11 @@ from .transcode import TranscodeError, artifacts_exist, prepare
 
 class UserError(Exception):
     """用户可以自己修正的错误。"""
+
+
+DATA_DIR_HELP = (
+    f"数据目录，默认 {os.path.join('~', '.note-transcription')}（可用环境变量 NT_DATA_DIR 覆盖）"
+)
 
 
 def format_duration(seconds: float | None) -> str:
@@ -136,6 +143,37 @@ def format_size(num_bytes: int) -> str:
     return f"{value:.1f} PB"
 
 
+def cmd_doctor(args: argparse.Namespace) -> int:
+    checks = run_checks(data_dir(args.data_dir))
+    print("帧记 环境检查\n")
+    name_width = max(_display_width(check.name) for check in checks)
+    blocked = [c for c in checks if not c.ok and not c.blocks_transcribe]
+    pending = [c for c in checks if not c.ok and c.blocks_transcribe]
+
+    for check in checks:
+        mark = "✓" if check.ok else ("!" if check.blocks_transcribe else "✗")
+        print(f"  {mark} {_pad(check.name, name_width)}  {check.detail}")
+        if not check.ok and check.hint:
+            print(f"      → {check.hint}")
+
+    if blocked:
+        print(f"\n还有 {len(blocked)} 项要处理，先按上面的提示来。")
+        return 1
+    if pending:
+        print(f"\n可以导入和转码。转写还差：{'、'.join(c.name for c in pending)}")
+        return 0
+    print("\n全部通过，可以开始导入视频。")
+    return 0
+
+
+def _display_width(text: str) -> int:
+    return sum(2 if unicodedata.east_asian_width(ch) in "WF" else 1 for ch in text)
+
+
+def _pad(text: str, width: int) -> str:
+    return text + " " * max(0, width - _display_width(text))
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="nt",
@@ -147,20 +185,18 @@ def build_parser() -> argparse.ArgumentParser:
 
     imp = sub.add_parser("import", help="导入本地视频，把来源信息写入 source.json")
     imp.add_argument("video", help="本地视频文件路径")
-    imp.add_argument(
-        "--data-dir",
-        help=f"数据目录，默认 {os.path.join('~', '.note-transcription')}（可用环境变量 NT_DATA_DIR 覆盖）",
-    )
+    imp.add_argument("--data-dir", help=DATA_DIR_HELP)
     imp.set_defaults(handler=cmd_import)
 
     prep = sub.add_parser("prepare", help="转码出浏览器可播的 mp4 和转写用的 wav")
     prep.add_argument("video", help="已导入的本地视频文件路径")
-    prep.add_argument(
-        "--data-dir",
-        help=f"数据目录，默认 {os.path.join('~', '.note-transcription')}（可用环境变量 NT_DATA_DIR 覆盖）",
-    )
+    prep.add_argument("--data-dir", help=DATA_DIR_HELP)
     prep.add_argument("--force", action="store_true", help="产物已存在时仍然重新转码")
     prep.set_defaults(handler=cmd_prepare)
+
+    doc = sub.add_parser("doctor", help="检查 Python、ffmpeg、数据目录和 API key 是否就位")
+    doc.add_argument("--data-dir", help=DATA_DIR_HELP)
+    doc.set_defaults(handler=cmd_doctor)
     return parser
 
 
