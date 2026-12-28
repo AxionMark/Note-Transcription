@@ -1,20 +1,14 @@
-"""工作台后台任务：把命令行已经跑通的那条流水线搬进浏览器。见工单 #3。
-
-这里刻意调用 cli.main 而不是自己重排一遍流程：产物登记、缺 key 的提示、
---force 的取舍都只有一份实现，页面报错和用户敲命令报错是同一句话。
-代价是进度靠转发标准输出拿到，等真要细粒度回调时再抽 pipeline 层。
-"""
+"""工作台后台任务与进度。"""
 
 from __future__ import annotations
 
-import contextlib
-import io
 import threading
 import time
 import uuid
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from . import pipeline
 from .storage import project_id
 
 STEPS = ("import", "prepare", "transcribe", "note")
@@ -68,27 +62,13 @@ class Job:
         }
 
 
-class Tee(io.TextIOBase):
-    """把 CLI 写出的每一行挂到任务上，重复的进度行只留最后一条。
-
-    阶段名只走「排队中 / 运行中 / 完成 / 失败」四档，具体在做什么看最后一行，
-    免得把「API key 已配置（末 4 位 …）」这类抬头截断成看不懂的标题。
-    """
-
-    def __init__(self, job: Job) -> None:
-        self.job = job
-
-    def write(self, text: str) -> int:
-        for piece in text.replace("\r", "\n").split("\n"):
-            piece = piece.strip()
-            if not piece or (self.job.lines and self.job.lines[-1] == piece):
+    def report(self, message: str) -> None:
+        for line in message.splitlines():
+            line = line.strip()
+            if not line or (self.lines and self.lines[-1] == line):
                 continue
-            self.job.lines.append(piece)
-            self.job.stage = "运行中"
-        return len(text)
-
-    def flush(self) -> None:
-        pass
+            self.lines.append(line)
+            self.stage = "运行中"
 
 
 class Registry:
@@ -98,8 +78,6 @@ class Registry:
         self._jobs: dict[str, Job] = {}
 
     def start(self, video_path, base_dir, steps, force: bool = False) -> Job:
-        from . import cli  # 延迟导入：cli 已经导入了 workbench
-
         steps = (steps,) if isinstance(steps, str) else tuple(steps)
         unknown = [step for step in steps if step not in STEPS]
         if unknown:
@@ -114,34 +92,27 @@ class Registry:
             if busy:
                 raise JobError(f"这个项目已经有一个 {busy.step} 在跑，等它结束再试。")
             self._jobs[job.id] = job
-        thread = threading.Thread(target=self._run, args=(job, cli, video_path, base_dir, force), daemon=True)
+        thread = threading.Thread(target=self._run, args=(job, video, base_dir, force), daemon=True)
         thread.start()
         return job
 
-    def _run(self, job: Job, cli, video_path, base_dir, force: bool) -> None:
-        tee = Tee(job)
-        # redirect_stdout 是进程级的：两个任务同时跑会把日志灌进对方的任务里，
-        # 所以一次只让一条流水线占用标准输出，后来的停在「排队中」。
+    def _run(self, job: Job, video: Path, base_dir: Path, force: bool) -> None:
         with self._gate:
             try:
-                with contextlib.redirect_stdout(tee), contextlib.redirect_stderr(tee):
-                    code = 0
-                    for step in job.steps:
-                        args = [step, str(video_path), "--data-dir", str(base_dir)]
-                        if force and step in FORCEABLE:
-                            args.append("--force")
-                        code = cli.main(args)
-                        if code:
-                            break
-                    job.exit_code = code
-                job.status = "done" if job.exit_code == 0 else "failed"
-                job.stage = "完成" if job.status == "done" else "失败"
+                for step in job.steps:
+                    pipeline.run(step, video, base_dir, job.report, force=force and step in FORCEABLE)
+                job.exit_code = 0
+                job.stage = "完成"
+            except pipeline.UserError as exc:
+                job.report(f"错误：{exc}")
+                job.exit_code = 2
+                job.stage = "失败"
             except Exception as exc:  # 后台线程里抛出去就没人接住了
                 job.lines.append(f"未预期的错误：{exc}")
-                job.status = "failed"
                 job.stage = "失败"
             finally:
                 job.finished_at = time.time()
+                job.status = "done" if job.exit_code == 0 else "failed"
 
     def get(self, job_id: str) -> Job | None:
         with self._lock:

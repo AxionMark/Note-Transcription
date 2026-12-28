@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import io
 import json
 import os
 import shutil
@@ -42,8 +43,6 @@ class JobTest(unittest.TestCase):
         self.server.server_close()
 
     def run_cli(self, step: str, *extra: str) -> tuple[int, str]:
-        import io
-
         out, err = io.StringIO(), io.StringIO()
         with redirect_stdout(out), redirect_stderr(err):
             code = main([step, str(self.video), "--data-dir", str(self.tmp), *extra])
@@ -91,11 +90,14 @@ class RunRouteTest(JobTest):
         self.assertIn("已准备素材", self.request("/")[1])
 
     def test_failure_message_is_the_same_one_the_cli_gives(self):
+        code, output = self.run_cli("transcribe")
         status, text = self.post(self.project.root.name, {"step": "transcribe"})
         self.assertEqual(status, 200, text)
         snap = self.wait(json.loads(text)["job"])
         self.assertEqual(snap["status"], "failed")
-        self.assertIn("nt prepare", " ".join(snap["log"]))
+        self.assertEqual(snap["exit_code"], code)
+        self.assertIn("nt prepare", output)
+        self.assertIn(output.strip(), snap["log"])
 
     def test_job_log_keeps_progress_lines(self):
         status, text = self.post(self.project.root.name, {"step": "prepare"})
@@ -158,41 +160,33 @@ class RegistryTest(JobTest):
         self.assertEqual(snap["stage"], "完成")
         self.assertEqual(snap["project"], self.project.root.name)
 
-    def test_the_job_calls_the_cli_with_the_same_arguments(self):
-        calls: list[list[str]] = []
-
-        def fake_main(argv):
-            calls.append(list(argv))
-            return 0
-
-        with mock.patch("note_transcription.cli.main", fake_main):
-            status, text = self.post(self.project.root.name, {"step": "note", "force": True})
-            snap = self.wait(json.loads(text)["job"])
-        self.assertEqual(snap["status"], "done")
-        self.assertEqual(
-            calls[0],
-            ["note", str(self.video), "--data-dir", str(self.tmp), "--force"],
-        )
+    def test_forced_prepare_rebuilds_existing_playback(self):
+        self.assertEqual(self.run_cli("prepare")[0], 0)
+        playback = self.project.root / "playback.mp4"
+        playback.write_bytes(b"old playback")
+        status, text = self.post(self.project.root.name, {"step": "prepare", "force": True})
+        self.assertEqual(status, 200, text)
+        snap = self.wait(self.job(text))
+        self.assertEqual(snap["status"], "done", snap["log"])
+        self.assertNotEqual(playback.read_bytes(), b"old playback")
 
     def test_unhandled_exception_marks_the_job_failed(self):
-        with mock.patch("note_transcription.cli.main", side_effect=RuntimeError("炸了")):
+        with mock.patch("note_transcription.pipeline.run", side_effect=RuntimeError("炸了")):
             status, text = self.post(self.project.root.name, {"step": "prepare"})
             snap = self.wait(json.loads(text)["job"])
         self.assertEqual(snap["status"], "failed")
         self.assertIn("炸了", " ".join(snap["log"]))
 
-    def test_two_projects_take_turns_on_stdout(self):
-        # redirect_stdout 是进程级的，同时跑会把日志灌进另一个任务
+    def test_two_projects_run_one_at_a_time(self):
         windows: list[list[float]] = []
 
-        def fake_main(argv):
+        def fake_run(*args, **kwargs):
             mark = [time.time()]
             windows.append(mark)
             time.sleep(0.3)
             mark.append(time.time())
-            return 0
 
-        with mock.patch("note_transcription.cli.main", fake_main):
+        with mock.patch("note_transcription.pipeline.run", fake_run):
             first = workbench.REGISTRY.start(self.tmp / "甲.mp4", self.tmp, "prepare")
             second = workbench.REGISTRY.start(self.tmp / "乙.mp4", self.tmp, "note")
             self.wait(first.id)
@@ -205,22 +199,27 @@ class RegistryTest(JobTest):
     def test_stage_is_a_label_while_the_last_line_carries_the_detail(self):
         release = threading.Event()
 
-        def fake_main(argv):
-            print("API key   已配置（末 4 位 9876543210）")
-            sys.stdout.write("\r  转写中 1/2 段  第 1 段 上传")
-            sys.stdout.flush()
+        def fake_run(step, video, base_dir, report, **kwargs):
+            report("API key   已配置（末 4 位 9876543210）")
+            report("  转写中 1/2 段  第 1 段 上传")
             release.wait(5)
-            return 0
 
-        with mock.patch("note_transcription.cli.main", fake_main):
+        with mock.patch("note_transcription.pipeline.run", fake_run):
+            console = sys.stdout
             first = workbench.REGISTRY.start(self.tmp / "甲.mp4", self.tmp, "transcribe")
             second = workbench.REGISTRY.start(self.tmp / "乙.mp4", self.tmp, "transcribe")
             deadline = time.time() + 5
             while time.time() < deadline and workbench.REGISTRY.get(first.id).stage == "排队中":
                 time.sleep(0.05)
+            self.assertIs(sys.stdout, console)
+            out = io.StringIO()
+            with redirect_stdout(out):
+                print("终端消息")
             running = workbench.REGISTRY.get(first.id).snapshot()
             self.assertEqual(running["stage"], "运行中")
             self.assertIn("转写中 1/2", running["detail"])
+            self.assertEqual(out.getvalue().strip(), "终端消息")
+            self.assertNotIn("终端消息", running["log"])
             self.assertEqual(workbench.REGISTRY.get(second.id).stage, "排队中")
             release.set()
             self.wait(first.id)
