@@ -142,8 +142,9 @@ def _check_key(base_dir: Path, provider: Provider) -> Check:
             "转写 API key",
             False,
             "没找到",
-            f"{describe_key_search(provider, base_dir)}{where}，照 .env.example 复制成 .env "
-            f"填进 {base_dir / '.env'}，这个位置在任何目录运行都读得到。只影响转写。",
+            f"{describe_key_search(provider, base_dir)}{where}，在 {base_dir / '.env'} 里写一行 "
+            f"{provider.key_names[0]}=sk-你的key（完整示例见仓库里的 .env.example），"
+            "这个位置在任何目录运行都读得到。只影响转写。",
             blocks_transcribe=True,
         )
     return Check("转写 API key", True, f"{describe_key(value)}  来源 {source}")

@@ -16,3 +16,8 @@ __pycache__/
 *.jpg
 *.jpeg
 *.webp
+
+# pip install / 打包留下的产物
+build/
+dist/
+*.egg-info/

@@ -187,8 +187,8 @@ def cmd_transcribe(args: argparse.Namespace) -> int:
             data_env = base_dir / ".env"
             raise UserError(
                 f"没找到转写用的 API key。{describe_key_search(provider, base_dir)}"
-                f"照 .env.example 复制成 .env，填进数据目录的 {data_env} 最稳，"
-                f"在任何目录运行都读得到；{where}。"
+                f"在数据目录的 {data_env} 里写一行 {provider.key_names[0]}=sk-你的key 最稳，"
+                f"在任何目录运行都读得到（完整示例见仓库里的 .env.example）；{where}。"
             )
         def announce(plan: Plan) -> None:
             _print_plan(provider, plan)
@@ -268,7 +268,8 @@ def cmd_note(args: argparse.Namespace) -> int:
             )
             raise UserError(
                 f"没找到语言模型用的 API key。{describe_key_search(provider, base_dir)}"
-                f"照 .env.example 复制成 .env，填进数据目录的 {base_dir / '.env'}，{where}。"
+                f"在数据目录的 {base_dir / '.env'} 里写一行 {provider.key_names[0]}=sk-你的key，"
+                f"没有单独的模型 key 就复用转写那把（{provider.key_names[1]}），{where}。"
             )
         _print_note_plan(provider, segments)
         print(f"  API key   {describe_key(api_key)}  来源 {key_source}\n")

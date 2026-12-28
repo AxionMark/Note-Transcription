@@ -494,6 +494,8 @@ class TranscribeTest(unittest.TestCase):
         self.assertIn(str(self.tmp / "空目录" / ".env"), text)
         self.assertIn(str(self.tmp / ".env"), text)
         self.assertIn("文件不存在", text)
+        # 用 pip 装的用户手上不一定有 .env.example，得直接说写哪一行
+        self.assertIn(f"{DEFAULT_PROVIDER.key_names[0]}=sk-你的key", text)
         self.assertEqual(FAKE.requests, [])
 
     def test_key_in_data_dir_works_from_any_directory(self):
