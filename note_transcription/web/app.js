@@ -250,3 +250,73 @@ function plain(value) {
   node.textContent = value == null ? "" : String(value);
   return node.innerHTML;
 }
+
+// 编辑笔记、大纲定位、专注模式、导出（工单 #5）
+const view = document.getElementById("view");
+const editor = document.getElementById("editor");
+const editButton = document.getElementById("edit");
+const saveButton = document.getElementById("save");
+const tip = document.getElementById("tip");
+const focusButton = document.getElementById("focus");
+
+if (view) outline();
+if (editButton && saveButton && editor && view) {
+  editButton.addEventListener("click", () => setEditing(editor.hidden));
+  saveButton.addEventListener("click", save);
+}
+if (focusButton) {
+  if (localStorage.getItem("nt-focus") === "on") setFocus(true);
+  focusButton.addEventListener("click", () => setFocus(!document.body.classList.contains("focus")));
+}
+
+function setEditing(on) {
+  view.hidden = on;
+  editor.hidden = !on;
+  saveButton.hidden = !on;
+  tip.hidden = !on;
+  editButton.textContent = on ? "关闭编辑" : "编辑笔记";
+  if (!on) editor.value = editor.dataset.saved || editor.value;
+}
+
+async function save() {
+  saveButton.disabled = true;
+  const reply = await fetch(`/save/${id}`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ text: editor.value }),
+  }).catch(() => null);
+  if (!reply) {
+    saveButton.disabled = false;
+    return show({ status: "failed", stage: "没存上", detail: "本地服务没响应。", log: [] });
+  }
+  const raw = await reply.text();
+  if (!reply.ok) {
+    saveButton.disabled = false;
+    return show({ status: "failed", stage: "没存上", detail: raw.slice(0, 200), log: [] });
+  }
+  editor.dataset.saved = editor.value;
+  location.reload();
+}
+
+// 标题少于两个就不占地方
+function outline() {
+  const heads = view.querySelectorAll("h2, h3");
+  if (heads.length < 2) return;
+  const nav = document.createElement("nav");
+  nav.className = "toc";
+  heads.forEach((head, at) => {
+    head.id = `h${at + 1}`;
+    const link = document.createElement("a");
+    link.href = `#h${at + 1}`;
+    link.textContent = head.textContent;
+    nav.append(link);
+  });
+  const tools = document.querySelector(".tools");
+  if (tools) tools.after(nav);
+}
+
+function setFocus(on) {
+  document.body.classList.toggle("focus", on);
+  localStorage.setItem("nt-focus", on ? "on" : "off");
+  focusButton.textContent = on ? "退出专注" : "专注模式";
+}

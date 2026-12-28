@@ -94,11 +94,14 @@ class Project:
         return json.loads(path.read_text(encoding="utf-8"))
 
     def write_text(self, name: str, payload: str) -> None:
-        """全项目唯一的落盘写入：先写临时文件再改名，中断不会留下半份文件。"""
+        """全项目唯一的落盘写入：先写临时文件再改名，中断不会留下半份文件。
+
+        newline="\n" 是故意的：Windows 默认会把换行写成 CRLF，导出的字节就和文件不一致了。
+        """
         self.root.mkdir(parents=True, exist_ok=True)
         target = self.root / name
         temp = target.with_name(target.name + ".tmp")
-        temp.write_text(payload, encoding="utf-8")
+        temp.write_text(payload, encoding="utf-8", newline="\n")
         os.replace(temp, target)
 
     def write_json(self, name: str, payload: dict) -> None:

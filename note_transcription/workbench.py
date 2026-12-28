@@ -33,6 +33,15 @@ UPLOAD_SUFFIXES = {
 }
 UNSAFE = re.compile(r"[^\w.\-]+")
 PRECISION_TEXT = "跳转对齐到片段起点，一段大约 25 秒，不是逐字时间。"
+MAX_NOTE = 200_000
+BACKUP_FILE = "note.orig.md"
+
+
+def download_name(project: Project) -> str:
+    """导出文件跟着视频名，用户不用记项目编号。"""
+    record = project.read_source() or {}
+    stem = Path((record.get("source") or {}).get("file_name") or project.root.name).stem
+    return f"{safe_file_name(stem)}.md"
 
 
 class UploadAborted(Exception):
@@ -79,9 +88,13 @@ class WorkbenchHandler(BaseHTTPRequestHandler):
         parts = [urllib.parse.unquote(p) for p in urllib.parse.urlparse(self.path).path.strip("/").split("/")]
         if parts == ["upload"]:
             return self._upload()
-        if len(parts) != 2 or parts[0] != "run":
+        if len(parts) != 2:
             return self._text(404, "没有这个地址。")
-        payload = self._body()
+        if parts[0] == "save":
+            return self._save(parts[1])
+        if parts[0] != "run":
+            return self._text(404, "没有这个地址。")
+        payload = self._body(jobs.MAX_BODY)
         if payload is None:
             return
         project = self._project(parts[1])
@@ -151,16 +164,16 @@ class WorkbenchHandler(BaseHTTPRequestHandler):
         finally:
             scratch.unlink(missing_ok=True)
 
-    def _body(self) -> dict | None:
+    def _body(self, limit: int) -> dict | None:
         """读 JSON 请求体，超过上限直接回 413。"""
         try:
             length = int(self.headers.get("Content-Length") or 0)
         except ValueError:
             length = 0
-        if length > jobs.MAX_BODY:
+        if length > limit:
             # 请求体没读完就回包，这条连接不能再留着复用
             self.close_connection = True
-            self._text(413, "请求体太大了。")
+            self._text(413, f"笔记太长了（上限 {limit // 1024} KB），先切成几段再存。")
             return None
         raw = self.rfile.read(length) if length else b"{}"
         try:
@@ -172,6 +185,50 @@ class WorkbenchHandler(BaseHTTPRequestHandler):
             self._text(400, "请求体要是一个对象。")
             return None
         return parsed
+
+    def _save(self, pid: str) -> None:
+        """只写 note.md 这一个文件，路径由 12 位项目号算出来。"""
+        project = self._project(pid)
+        if project is None:
+            return self._text(404, "没有这个项目编号。")
+        payload = self._body(MAX_NOTE)
+        if payload is None:
+            return
+        text = payload.get("text")
+        if not isinstance(text, str):
+            return self._text(400, "text 要是一段文本。")
+        if len(text.encode("utf-8")) > MAX_NOTE:
+            return self._text(413, f"笔记太长了（上限 {MAX_NOTE // 1024} KB）。")
+        current = read_note(project)
+        # 第一次保存前留一份机器生成的原文：笔记是花 key 的额度生成的，误清空了还能从目录里翻回来
+        if current and not (project.root / BACKUP_FILE).is_file():
+            project.write_text(BACKUP_FILE, current)
+        project.write_text(NOTE_FILE, text)
+        read_back = read_note(project)
+        if read_back != text:
+            return self._text(500, "写完读回来的内容不一致，笔记没存住。")
+        self._json(
+            {
+                "saved": len(text),
+                "stamps": len(TIMELINK.findall(text)),
+                "backup": BACKUP_FILE if (project.root / BACKUP_FILE).is_file() else "",
+            }
+        )
+
+    def _export(self, pid: str) -> None:
+        project = self._project(pid)
+        text = read_note(project) if project else ""
+        if not text:
+            return self._text(404, "还没有 note.md。先运行 nt note，或在页面上点「生成笔记」。")
+        name = download_name(project)
+        body = text.encode("utf-8")
+        self.send_response(200)
+        self.send_header("Content-Type", "text/markdown; charset=utf-8")
+        self.send_header("Content-Length", str(len(body)))
+        # 中文名走 RFC 5987，filename= 只当兜底
+        self.send_header("Content-Disposition", f"attachment; filename=\"note.md\"; filename*=UTF-8''{urllib.parse.quote(name)}")
+        self.end_headers()
+        self.wfile.write(body)
 
     def do_GET(self) -> None:  # noqa: N802 - 方法名由 BaseHTTPRequestHandler 规定
         path = urllib.parse.urlparse(self.path).path
@@ -193,6 +250,8 @@ class WorkbenchHandler(BaseHTTPRequestHandler):
                 if job is None:
                     return self._text(404, "没有这个任务，可能已经结束了。")
                 return self._json(job.snapshot())
+            if parts[0] == "export" and len(parts) == 2:
+                return self._export(parts[1])
             if parts[0] == "media" and len(parts) == 3:
                 return self._media(parts[1], parts[2])
             return self._text(404, "没有这个地址。")
@@ -345,6 +404,20 @@ def page_html(project: Project) -> str:
         if summary["has_playback"]
         else '<p class="empty">还没有 playback.mp4。运行 <code>nt prepare "视频路径"</code> 生成。</p>'
     )
+    if summary["note_source"]:
+        tools = (
+            '<div class="tools">'
+            '<button id="edit">编辑笔记</button><button id="save" hidden>保存</button>'
+            f'<a href="/export/{summary["id"]}">下载 Markdown</a>'
+            '<button id="focus">专注模式</button>'
+            "</div>"
+            f'<textarea id="editor" hidden spellcheck="false">{escape(summary["note_source"])}</textarea>'
+            '<p class="tip" hidden id="tip">保存只改 note.md，第一次保存会把原文留成 '
+            f'<code>{BACKUP_FILE}</code>。时间标记写成 '
+            "<code>[00:18](#seg-2)</code> 这样才会变成能点的按钮。</p>"
+        )
+    else:
+        tools = ""
     return _shell(
         f'{summary["name"]} · 帧记',
         f"{head}<main class=\"split\"><section class=\"player\">{video}"
@@ -354,8 +427,8 @@ def page_html(project: Project) -> str:
         f'<p class="hint">{PRECISION_TEXT}</p>'
         '<ol id="lines"></ol>'
         "</details>"
-        f"</section><section class=\"note\">{note}</section></main>"
-        f'<script src="/static/app.js"></script>',
+        f"</section><section class=\"note\">{tools}<div id=\"view\">{note}</div></section></main>"
+        f"</main><script src=\"/static/app.js\"></script>",
     )
 
 
@@ -389,6 +462,7 @@ def summarize(project: Project) -> dict:
         "has_playback": (project.root / "playback.mp4").is_file(),
         "has_transcript": (project.root / TRANSCRIPT_FILE).is_file(),
         "note_html": markdown_html(note_text) if note_text else "",
+        "note_source": note_text,
         "stage": stage(artifacts, bool(note_text)),
     }
 
