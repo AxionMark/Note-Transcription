@@ -508,6 +508,7 @@ def page_html(project: Project, lang: str = i18n.DEFAULT) -> str:
             f'<a href="/export/{summary["id"]}">{_copy("tools.export", lang)}</a>'
             f'<button id="focus">{_copy("tools.focus", lang)}</button>'
             "</div>"
+            f'<div id="format" hidden><button id="bold" type="button">{_copy("tools.bold", lang)}</button><button id="italic" type="button">{_copy("tools.italic", lang)}</button></div>'
             f'<textarea id="editor" hidden spellcheck="false">{escape(summary["note_source"])}</textarea>'
             f'<p class="tip" hidden id="tip">{_copy("tools.edit_tip", lang, backup=BACKUP_FILE)}</p>'
         )
@@ -517,6 +518,8 @@ def page_html(project: Project, lang: str = i18n.DEFAULT) -> str:
         f'{summary["name"]} · {i18n.BRAND}',
         f'{head}<main class="split"><section class="player">{video}'
         f'<button id="speed" type="button" title="{_copy("tools.speed", lang)}">1×</button>'
+        f'<button id="mute" type="button">{_copy("tools.mute", lang)}</button>'
+        f'<button id="fullscreen" type="button">{_copy("tools.fullscreen", lang)}</button>'
         f'<details id="source"><summary>{_copy("project.source", lang)}</summary>'
         f'<div class="find"><input id="query" type="search" placeholder="{_copy("project.find", lang)}" autocomplete="off">'
         f'<span id="hits"></span><button id="follow" type="button" aria-pressed="true">{_copy("tools.follow", lang)}</button></div>'

@@ -235,6 +235,8 @@ class SearchTest(WorkbenchTest):
         self.assertIn('id="query"', page)
         self.assertIn('id="follow"', page)
         self.assertIn('id="speed"', page)
+        for handle in ('id="mute"', 'id="fullscreen"'):
+            self.assertIn(handle, page)
         self.assertIn('id="hits"', page)
         self.assertIn("跳转对齐到片段起点", page)
 

@@ -136,6 +136,8 @@ class PageTest(NoteEditTest):
         self.assertIn("下载 Markdown", page)
         self.assertIn("[00:05](#seg-1)", page)  # 编辑框里是原始 Markdown
         self.assertIn("note.orig.md", page)
+        for handle in ('id="format"', 'id="bold"', 'id="italic"'):
+            self.assertIn(handle, page)
 
     def test_a_project_without_a_note_has_no_editor(self):
         (self.project.root / NOTE_FILE).unlink()

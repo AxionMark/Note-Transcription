@@ -319,6 +319,27 @@ video {
   color: var(--link);
 }
 
+#mute,
+#fullscreen,
+#format button {
+  margin: 8px 6px 0 0;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  padding: 5px 10px;
+  background: #fff;
+  color: inherit;
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+}
+
+#mute:hover,
+#fullscreen:hover,
+#format button:hover {
+  border-color: var(--link);
+  color: var(--link);
+}
+
 #source {
   margin-top: 12px;
   border: 1px solid var(--line);

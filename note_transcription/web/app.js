@@ -20,6 +20,8 @@ const hits = document.getElementById("hits");
 const historyQuery = document.getElementById("history-query");
 const followButton = document.getElementById("follow");
 const speedButton = document.getElementById("speed");
+const muteButton = document.getElementById("mute");
+const fullscreenButton = document.getElementById("fullscreen");
 let following = true;
 let speed = 1;
 let units = []; // 原文面板成行的单位：有句级时间就用句子，否则退回片段
@@ -40,6 +42,8 @@ if (query) query.addEventListener("input", () => render(query.value));
 if (historyQuery) historyQuery.addEventListener("input", () => filterHistory(historyQuery.value));
 if (followButton) followButton.addEventListener("click", toggleFollow);
 if (speedButton) speedButton.addEventListener("click", toggleSpeed);
+if (muteButton) muteButton.addEventListener("click", toggleMute);
+if (fullscreenButton) fullscreenButton.addEventListener("click", toggleFullscreen);
 document.querySelectorAll("a.stamp").forEach((stamp) => {
   stamp.addEventListener("click", (event) => {
     event.preventDefault();
@@ -142,6 +146,18 @@ function toggleSpeed() {
   speed = speeds[(speeds.indexOf(speed) + 1) % speeds.length];
   if (clip) clip.playbackRate = speed;
   speedButton.textContent = `${speed}×`;
+}
+
+function toggleMute() {
+  if (!clip) return;
+  clip.muted = !clip.muted;
+  muteButton.textContent = clip.muted ? "🔇" : t("tools.mute");
+}
+
+function toggleFullscreen() {
+  if (!clip) return;
+  if (document.fullscreenElement) document.exitFullscreen();
+  else if (clip.requestFullscreen) clip.requestFullscreen();
 }
 
 // 从页面触发真实流水线，轮询阶段进度
@@ -327,6 +343,9 @@ const saveButton = document.getElementById("save");
 const copyButton = document.getElementById("copy");
 const tip = document.getElementById("tip");
 const focusButton = document.getElementById("focus");
+const formatBar = document.getElementById("format");
+const boldButton = document.getElementById("bold");
+const italicButton = document.getElementById("italic");
 
 if (view) outline();
 if (editButton && saveButton && editor && view) {
@@ -344,8 +363,21 @@ function setEditing(on) {
   editor.hidden = !on;
   saveButton.hidden = !on;
   tip.hidden = !on;
+  if (formatBar) formatBar.hidden = !on;
   editButton.textContent = t(on ? "js.edit_close" : "js.edit_open");
   if (!on) editor.value = editor.dataset.saved || editor.value;
+}
+
+if (boldButton) boldButton.addEventListener("click", () => wrapSelection("**"));
+if (italicButton) italicButton.addEventListener("click", () => wrapSelection("*"));
+
+function wrapSelection(mark) {
+  if (!editor) return;
+  const start = editor.selectionStart;
+  const end = editor.selectionEnd;
+  const selected = editor.value.slice(start, end);
+  editor.setRangeText(`${mark}${selected || "文本"}${mark}`, start, end, "select");
+  editor.focus();
 }
 
 async function save() {
