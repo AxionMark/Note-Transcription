@@ -428,7 +428,7 @@ def page_html(project: Project) -> str:
         '<ol id="lines"></ol>'
         "</details>"
         f"</section><section class=\"note\">{tools}<div id=\"view\">{note}</div></section></main>"
-        f"</main><script src=\"/static/app.js\"></script>",
+        "<script src=\"/static/app.js\"></script>",
     )
 
 

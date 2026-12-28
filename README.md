@@ -69,9 +69,9 @@ nt serve                        # 看结果
 
 ## 数据与花费
 
-- **音频会上传到你配置的第三方服务。** `prepare` 在本地抽出 16 kHz 单声道 wav，`transcribe` 按静音点切成约 25 秒的 mp3 分段上传。一小时视频大约 21 MB。
-- **生成笔记时只发文字**，不再传音频；发出去的是 `transcript.json` 里的分段原文。
-- 第三方服务可能收费，用多少由你的服务商账号结算。页面和命令行在会花钱的步骤前都会提示。
+- **音频会上传到 `NT_ASR_BASE_URL` 指向的服务**。默认是硅基流动的 `https://api.siliconflow.cn/v1/audio/transcriptions`，模型 `FunAudioLLM/SenseVoiceSmall`。`prepare` 在本地抽出 16 kHz 单声道 wav，`transcribe` 按静音点切成约 25 秒的 mp3 分段上传，一小时视频大约 21 MB。
+- **生成笔记时只发文字**，发到 `NT_LLM_BASE_URL` 指向的服务：默认还是硅基流动的 `https://api.siliconflow.cn/v1/chat/completions`（模型 `deepseek-ai/DeepSeek-V3`）；设了 `NT_LLM_PROVIDER=anthropic` 则发到 Anthropic 的 `/v1/messages`。发出去的是 `transcript.json` 里的分段原文，不再传音频。
+- 默认转写模型 SenseVoiceSmall 在硅基流动价格页标为免费（2026-12-28 核对），单次上传上限 50 MB / 60 分钟；DeepSeek-V3 等其他模型按服务商价格计费。实际费用以你配置的服务商页面为准，页面和命令行在会花钱的步骤前都会提示。
 - 原视频不动，所有产物在 `~/.note-transcription/videos/<12 位编号>/`。编号由视频路径算出，换机器可能不同。
 - `nt serve` 只监听 `127.0.0.1`，拖进页面的视频留在数据目录里，不会传到任何远端。
 - key 只从 `.env` 或环境变量读。日志、报错、`source.json`、`transcript.json` 里最多出现末 4 位。
@@ -89,11 +89,20 @@ NT_ASR_MODEL=FunAudioLLM/SenseVoiceSmall
 
 要换成 Anthropic 官方接口，设 `NT_LLM_PROVIDER=anthropic`（默认 `openai`），key 填 `NT_LLM_API_KEY` 或 `ANTHROPIC_API_KEY`，模型默认 `claude-sonnet-5-6`，可用 `NT_LLM_MODEL` 改。两条路径都用标准库直接发请求，不用装 SDK。
 
+## 常见错误
+
+- `nt doctor` 报「转写 API key 没找到」：照它列出的位置确认是不是写错了文件，推荐放 `<数据目录>/.env` 里一行 `NT_ASR_API_KEY=...`；改完重开终端或重新运行。
+- 报找不到 `ffmpeg` / `ffprobe`：先装 ffmpeg 并确认 `ffmpeg -version`、`ffprobe -version` 在当前终端能跑；Windows 装完要重开终端让 PATH 生效。
+- `prepare` 说视频没有音轨：这个文件没有声音，后面的转写拿不到内容，需要换带音轨的文件。
+- `transcribe` / `note` 报 401、403 或「没有 API key」：key 不对或没填到当前读的 `.env` 里；报 402/429 或「重试 3 次仍失败」：检查服务商余额、限流和 `NT_ASR_BASE_URL` / `NT_LLM_BASE_URL` 指到了哪家，网络恢复后直接重跑。
+- 转写中途失败：直接再跑同一条 `transcribe`，已经成功的切片会复用缓存，只补没传的段；加 `--force` 才会全部重传。
+- 页面打不开：确认 `nt serve` 的终端还开着，默认地址是 <http://127.0.0.1:8765>，只监听本机。
+
 ## 已知边界
 
 - 时间标记对齐到片段起点（一段约 25 秒），不是逐字对齐。
 - 视频没有音轨时 `prepare` 会说明原因，后面的转写拿不到内容。
-- 长素材（5 分钟以上中文讲话）的切片粒度还在实测；断网续传有单测覆盖，真实网络中断没测过。
+- 长素材已实测到 18 分 34 秒：切成 45 段、平均 24.8 秒，切点不会被远处静音拉成超长段；断网续传有单测和缓存命中验证，真实网络中断没测过。
 - 界面只做了中文，没做深色模式。
 
 ## 开发

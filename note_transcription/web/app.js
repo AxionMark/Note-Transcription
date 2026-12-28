@@ -78,7 +78,6 @@ function jump(index) {
   if (!clip || !seg) return;
   clip.currentTime = seg.start;
   clip.play();
-  fold(false);
   follow(seg.start);
 }
 
@@ -93,20 +92,6 @@ function follow(at) {
   if (!active) return;
   active.classList.add("on");
   if (source && source.open) active.scrollIntoView({ block: "nearest" });
-}
-
-// 折叠状态跨刷新保留（工单 #3 的验收点）
-const key = `nt-fold-${id}`;
-if (localStorage.getItem(key) === "closed") fold(true);
-function fold(closed) {
-  if (!source) return;
-  source.open = !closed;
-  localStorage.setItem(key, closed ? "closed" : "open");
-}
-if (source) {
-  source.addEventListener("toggle", () => {
-    localStorage.setItem(key, source.open ? "open" : "closed");
-  });
 }
 
 // 从页面触发真实流水线，轮询阶段进度
