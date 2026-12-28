@@ -304,6 +304,7 @@ const view = document.getElementById("view");
 const editor = document.getElementById("editor");
 const editButton = document.getElementById("edit");
 const saveButton = document.getElementById("save");
+const copyButton = document.getElementById("copy");
 const tip = document.getElementById("tip");
 const focusButton = document.getElementById("focus");
 
@@ -312,6 +313,7 @@ if (editButton && saveButton && editor && view) {
   editButton.addEventListener("click", () => setEditing(editor.hidden));
   saveButton.addEventListener("click", save);
 }
+if (copyButton) copyButton.addEventListener("click", copyNote);
 if (focusButton) {
   if (localStorage.getItem("nt-focus") === "on") setFocus(true);
   focusButton.addEventListener("click", () => setFocus(!document.body.classList.contains("focus")));
@@ -344,6 +346,31 @@ async function save() {
   }
   editor.dataset.saved = editor.value;
   location.reload();
+}
+
+async function copyNote() {
+  const text = editor ? editor.value : "";
+  try {
+    if (navigator.clipboard && window.isSecureContext) {
+      await navigator.clipboard.writeText(text);
+    } else {
+      const field = document.createElement("textarea");
+      field.value = text;
+      field.setAttribute("readonly", "");
+      field.style.position = "fixed";
+      field.style.opacity = "0";
+      document.body.append(field);
+      field.select();
+      if (!document.execCommand("copy")) throw new Error("copy failed");
+      field.remove();
+    }
+    const label = copyButton.textContent;
+    copyButton.textContent = t("js.copy_done");
+    setTimeout(() => { copyButton.textContent = label; }, 1500);
+  } catch (error) {
+    copyButton.textContent = t("js.copy_failed");
+    setTimeout(() => { copyButton.textContent = t("tools.copy"); }, 2500);
+  }
 }
 
 // 标题少于两个就不占地方

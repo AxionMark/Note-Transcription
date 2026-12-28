@@ -130,7 +130,7 @@ class ExportTest(NoteEditTest):
 class PageTest(NoteEditTest):
     def test_the_page_offers_editor_tools(self):
         page = self.request(f"/p/{self.pid}")[1]
-        for handle in ('id="edit"', 'id="save"', 'id="editor"', 'id="focus"', 'id="view"'):
+        for handle in ('id="edit"', 'id="save"', 'id="copy"', 'id="editor"', 'id="focus"', 'id="view"'):
             self.assertIn(handle, page)
         self.assertIn(f"/export/{self.pid}", page)
         self.assertIn("下载 Markdown", page)
