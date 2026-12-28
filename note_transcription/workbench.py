@@ -5,32 +5,52 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
+import os
 import re
 import shutil
 import urllib.parse
+import uuid
 from html import escape
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 from . import jobs
 from .note import NOTE_FILE, format_clock
-from .storage import TRANSCRIPT_FILE, VIDEO_SUBDIR, Project, list_projects
+from .storage import TRANSCRIPT_FILE, UPLOAD_SUBDIR, VIDEO_SUBDIR, Project, list_projects, project_id
 
 PROJECT_ID = re.compile(r"^[0-9a-f]{12}$")
 SERVABLE = {"playback.mp4": "video/mp4", "audio.wav": "audio/wav"}
 STATIC = {"app.js": "text/javascript", "style.css": "text/css"}
 WEB_DIR = Path(__file__).parent / "web"
 
+MAX_UPLOAD = 2 * 1024**3
+UPLOAD_CHUNK = 1024 * 1024
+UPLOAD_SUFFIXES = {
+    ".mp4", ".m4v", ".mov", ".mkv", ".webm", ".avi", ".ts", ".mpg", ".flv", ".wmv",
+    ".mp3", ".m4a", ".aac", ".wav", ".flac", ".ogg",
+}
+UNSAFE = re.compile(r"[^\w.\-]+")
+PRECISION_TEXT = "跳转对齐到片段起点，一段大约 25 秒，不是逐字时间。"
 
-class WorkbenchError(Exception):
-    """起服务之前就能发现的问题。"""
+
+class UploadAborted(Exception):
+    """上传中途出问题，status 是回给浏览器的状态码。"""
+
+    def __init__(self, status: int, message: str) -> None:
+        super().__init__(message)
+        self.status = status
+
+
+def safe_file_name(raw) -> str:
+    """只取最后一段路径，中文照常保留，目录和 .. 带不进来。"""
+    tail = urllib.parse.unquote(str(raw or "")).replace("\\", "/").rsplit("/", 1)[-1]
+    return (UNSAFE.sub("_", tail).strip("._") or "上传的视频")[:80]
 
 
 def serve(base_dir: Path, port: int, host: str = "127.0.0.1") -> ThreadingHTTPServer:
     """建好服务但不自己跑：命令行直接 serve_forever，测试另起线程。"""
-    if not list_projects(base_dir):
-        raise WorkbenchError(f"{base_dir} 里还没有项目。先运行：nt import \"<视频路径>\"")
     return ThreadingHTTPServer((host, port), make_handler(base_dir))
 
 
@@ -55,8 +75,10 @@ class WorkbenchHandler(BaseHTTPRequestHandler):
         pass
 
     def do_POST(self) -> None:  # noqa: N802 - 方法名由 BaseHTTPRequestHandler 规定
-        """唯一允许的写操作：对已经导入的项目启动一条本地流水线。"""
+        """两个写操作：收一个视频文件，或对已导入的项目启动一条本地流水线。"""
         parts = [urllib.parse.unquote(p) for p in urllib.parse.urlparse(self.path).path.strip("/").split("/")]
+        if parts == ["upload"]:
+            return self._upload()
         if len(parts) != 2 or parts[0] != "run":
             return self._text(404, "没有这个地址。")
         payload = self._body()
@@ -75,6 +97,59 @@ class WorkbenchHandler(BaseHTTPRequestHandler):
         except jobs.JobError as exc:
             return self._text(409, str(exc))
         self._json({"job": job.id, "step": step})
+
+    def _upload(self) -> None:
+        """视频按内容落在 uploads/<12位哈希>/<原文件名>，同一个文件重复传不会多占一份盘。"""
+        name = safe_file_name(self.headers.get("X-File-Name"))
+        suffix = Path(name).suffix.lower()
+        if suffix not in UPLOAD_SUFFIXES:
+            return self._text(415, f"{suffix or '没有扩展名'} 不是能处理的媒体，支持 mp4、mov、mkv、webm、mp3、wav 这些。")
+        try:
+            length = int(self.headers.get("Content-Length") or "")
+        except ValueError:
+            length = 0
+        if length <= 0:
+            self.close_connection = True
+            return self._text(411, "浏览器没给出文件大小，换 Chrome 或 Edge 再传一次。")
+        if length > MAX_UPLOAD:
+            self.close_connection = True
+            return self._text(413, f"文件超过 {MAX_UPLOAD // 1024 // 1024} MB 上限，先剪短一些再传。")
+        try:
+            target = self._receive(name, suffix, length)
+        except UploadAborted as exc:
+            self.close_connection = True
+            return self._text(exc.status, str(exc))
+        pid = project_id(target)
+        try:
+            job = REGISTRY.start(target, self.root_dir, ("import", "prepare"))
+        except jobs.JobError as exc:
+            return self._text(409, str(exc))
+        self._json({"job": job.id, "project": pid, "name": name})
+
+    def _receive(self, name: str, suffix: str, length: int) -> Path:
+        folder = self.root_dir / UPLOAD_SUBDIR
+        folder.mkdir(parents=True, exist_ok=True)
+        scratch = folder / f".part-{uuid.uuid4().hex[:8]}"
+        digest = hashlib.sha1()
+        received = 0
+        try:
+            with scratch.open("wb") as handle:
+                while received < length:
+                    block = self.rfile.read(min(UPLOAD_CHUNK, length - received))
+                    if not block:
+                        raise UploadAborted(400, f"连接断了，只收到 {received} / {length} 字节，重新传一次。")
+                    digest.update(block)
+                    handle.write(block)
+                    received += len(block)
+            final = self.root_dir / UPLOAD_SUBDIR / digest.hexdigest()[:12] / name
+            final.parent.mkdir(parents=True, exist_ok=True)
+            if not final.is_file():
+                os.replace(scratch, final)
+            return final
+        except OSError as exc:
+            raise UploadAborted(500, f"写到磁盘失败：{exc}") from exc
+        finally:
+            scratch.unlink(missing_ok=True)
 
     def _body(self) -> dict | None:
         """读 JSON 请求体，超过上限直接回 413。"""
@@ -228,9 +303,20 @@ def index_html(base_dir: Path) -> str:
     body = (
         f'<ul class="list">{"".join(rows)}</ul>'
         if rows
-        else '<p class="empty">这个项目目录里还没有可读的 source.json。</p>'
+        else '<p class="empty">还没有笔记。把视频拖进上面的框，或点「选择文件」。</p>'
     )
-    return _shell("帧记 · 我的笔记", f'<main class="index"><h1>我的笔记</h1>{body}</main>')
+    drop = (
+        '<section class="drop" id="drop" tabindex="0" role="button">'
+        "<b>把视频拖到这里</b>"
+        "<span>只在本机转码与切片，不会传到任何远端。</span>"
+        '<input type="file" id="pick" accept="video/*,audio/*,.mkv,.ts">'
+        "</section>"
+        '<output id="up" hidden></output>'
+    )
+    return _shell(
+        "帧记 · 我的笔记",
+        f'<main class="index"><h1>我的笔记</h1>{drop}{body}</main><script src="/static/app.js"></script>',
+    )
 
 
 def page_html(project: Project) -> str:
@@ -262,7 +348,12 @@ def page_html(project: Project) -> str:
     return _shell(
         f'{summary["name"]} · 帧记',
         f"{head}<main class=\"split\"><section class=\"player\">{video}"
-        f'<details id="source"><summary>转写原文</summary><ol id="lines"></ol></details>'
+        '<details id="source"><summary>转写原文</summary>'
+        f'<div class="find"><input id="query" type="search" placeholder="在原文里找关键词" autocomplete="off">'
+        f'<span id="hits"></span></div>'
+        f'<p class="hint">{PRECISION_TEXT}</p>'
+        '<ol id="lines"></ol>'
+        "</details>"
         f"</section><section class=\"note\">{note}</section></main>"
         f'<script src="/static/app.js"></script>',
     )
@@ -274,12 +365,13 @@ def api_payload(project: Project) -> dict:
         {
             "index": int(seg.get("index", 0)),
             "start": float(seg.get("start", 0.0)),
+            "end": float(seg.get("end", 0.0)),
             "text": str(seg.get("text", "")),
         }
         for seg in transcript.get("segments", [])
         if str(seg.get("text", "")).strip()
     ]
-    return {"id": project.root.name, "segments": segments}
+    return {"id": project.root.name, "segments": segments, "precision": PRECISION_TEXT}
 
 
 def summarize(project: Project) -> dict:

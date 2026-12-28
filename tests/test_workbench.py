@@ -25,6 +25,12 @@ NOTE = """Kmi 发布了 3.2flash 模型。
 """
 
 
+def stop(server) -> None:
+    # 先 shutdown 再 close：反过来会让 serve_forever 卡在已关闭的套接字上刷报错
+    server.shutdown()
+    server.server_close()
+
+
 class WorkbenchTest(unittest.TestCase):
     def setUp(self) -> None:
         self.tmp = Path(tempfile.mkdtemp(prefix="nt-web-"))
@@ -39,9 +45,7 @@ class WorkbenchTest(unittest.TestCase):
         self.base = f"http://127.0.0.1:{self.server.server_address[1]}"
 
     def _stop(self) -> None:
-        # 先 shutdown 再 close：反过来会让 serve_forever 卡在已关闭的套接字上刷报错
-        self.server.shutdown()
-        self.server.server_close()
+        stop(self.server)
 
     def materialize(
         self,
@@ -101,11 +105,15 @@ class RoutingTest(WorkbenchTest):
         self.assertIn("已生成笔记", body)
         self.assertIn(f"/p/{PROJECT}", body)
 
-    def test_serve_refuses_to_start_without_any_project(self):
-        empty = self.tmp / "别的目录"
-        with self.assertRaises(workbench.WorkbenchError) as caught:
-            workbench.serve(empty, 0)
-        self.assertIn("nt import", str(caught.exception))
+    def test_serve_starts_in_an_empty_directory_and_offers_the_drop(self):
+        server = workbench.serve(self.tmp / "别的目录", 0)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(stop, server)
+        url = f"http://127.0.0.1:{server.server_address[1]}/"
+        with urllib.request.urlopen(url, timeout=10) as reply:
+            body = reply.read().decode("utf-8")
+        self.assertIn('id="drop"', body)
+        self.assertIn("把视频拖进上面的框", body)
 
     def test_unknown_project_id_is_not_a_path(self):
         for path in ("/p/nope", "/p/" + "0" * 12, f"/api/{PROJECT}9"):
@@ -222,3 +230,23 @@ class MarkdownTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class SearchTest(WorkbenchTest):
+    def setUp(self) -> None:
+        super().setUp()
+        self.materialize(transcript=SEGMENTS)
+
+    def test_api_carries_the_segment_range_for_locating(self):
+        payload = json.loads(self.text(f"/api/{PROJECT}"))
+        self.assertEqual(payload["segments"][1]["end"], 33.2)
+        self.assertIn("片段起点", payload["precision"])
+
+    def test_page_offers_the_search_box_and_says_the_precision(self):
+        page = self.text(f"/p/{PROJECT}")
+        self.assertIn('id="query"', page)
+        self.assertIn('id="hits"', page)
+        self.assertIn("跳转对齐到片段起点", page)
+
+    def test_transcript_panel_starts_collapsed(self):
+        self.assertIn('<details id="source">', self.text(f"/p/{PROJECT}"))

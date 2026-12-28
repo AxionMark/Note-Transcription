@@ -1,30 +1,30 @@
 // 工作台前端：把 note.md 里的时间标记接上播放器。没有构建步骤，直接就是这段。
-const id = location.pathname.split("/")[2];
+const parts = location.pathname.split("/");
+const id = parts[1] === "p" ? parts[2] : null;
 const clip = document.getElementById("clip");
 const source = document.getElementById("source");
 const lines = document.getElementById("lines");
+const query = document.getElementById("query");
+const hits = document.getElementById("hits");
+let segments = [];
 
-fetch(`/api/${id}`)
-  .then((reply) => (reply.ok ? reply.json() : null))
-  .then((data) => {
-    if (!data) return;
-    const starts = new Map();
-    lines.innerHTML = data.segments
-      .map((seg) => {
-        starts.set(seg.index, seg.start);
-        return `<li data-seg="${seg.index}" data-start="${seg.start}"><b class="clock">${clock(seg.start)}</b>${text(seg.text)}</li>`;
-      })
-      .join("");
-    document.querySelectorAll("a.stamp").forEach((stamp) => {
-      stamp.addEventListener("click", (event) => {
-        event.preventDefault();
-        jump(starts, Number(stamp.dataset.seg));
-      });
+if (id) {
+  fetch(`/api/${id}`)
+    .then((reply) => (reply.ok ? reply.json() : null))
+    .then((data) => {
+      if (!data) return;
+      segments = data.segments;
+      render("");
+      if (clip) clip.addEventListener("timeupdate", () => follow(clip.currentTime));
     });
-    if (clip) {
-      clip.addEventListener("timeupdate", () => follow(clip.currentTime));
-    }
+}
+if (query) query.addEventListener("input", () => render(query.value));
+document.querySelectorAll("a.stamp").forEach((stamp) => {
+  stamp.addEventListener("click", (event) => {
+    event.preventDefault();
+    jump(Number(stamp.dataset.seg));
   });
+});
 
 function clock(seconds) {
   const total = Math.round(seconds);
@@ -32,28 +32,67 @@ function clock(seconds) {
   return `${stamp}:${String(total % 60).padStart(2, "0")}`;
 }
 
-function text(value) {
-  const node = document.createElement("span");
-  node.textContent = value;
-  return node.outerHTML;
+// 检索、点击回看、随播放定位（工单 #4）
+function render(term) {
+  if (!lines) return;
+  const needle = (term || "").trim().toLowerCase();
+  const found = segments.filter((seg) => !needle || seg.text.toLowerCase().includes(needle));
+  lines.replaceChildren(
+    ...segments.map((seg) => {
+      const li = document.createElement("li");
+      const shown = found.includes(seg);
+      li.hidden = !shown;
+      li.dataset.seg = seg.index;
+      li.dataset.start = seg.start;
+      const stamp = document.createElement("b");
+      stamp.className = "clock";
+      stamp.textContent = clock(seg.start);
+      li.append(stamp, ...matches(seg.text, needle));
+      li.addEventListener("click", () => jump(seg.index));
+      return li;
+    })
+  );
+  if (hits) hits.textContent = needle ? `命中 ${found.length} / ${segments.length} 段` : "";
 }
 
-function jump(starts, index) {
-  if (!clip || !starts.has(index)) return;
-  clip.currentTime = starts.get(index);
+function matches(text, needle) {
+  if (!needle) return [document.createTextNode(text)];
+  const out = [];
+  const lower = text.toLowerCase();
+  let at = 0;
+  for (;;) {
+    const spot = lower.indexOf(needle, at);
+    if (spot < 0) break;
+    if (spot > at) out.push(document.createTextNode(text.slice(at, spot)));
+    const mark = document.createElement("mark");
+    mark.textContent = text.slice(spot, spot + needle.length);
+    out.push(mark);
+    at = spot + needle.length;
+  }
+  out.push(document.createTextNode(text.slice(at)));
+  return out;
+}
+
+function jump(index) {
+  const seg = segments.find((item) => item.index === index);
+  if (!clip || !seg) return;
+  clip.currentTime = seg.start;
   clip.play();
   fold(false);
-  follow(starts.get(index));
+  follow(seg.start);
 }
 
-// 播放时高亮正在说的那一段
+// 播放时高亮并定位正在说的那一段
 function follow(at) {
+  if (!lines) return;
   let active = null;
   lines.querySelectorAll("li").forEach((line) => {
-    if (Number(line.dataset.start) <= at + 0.4) active = line;
+    if (!line.hidden && Number(line.dataset.start) <= at + 0.4) active = line;
     line.classList.remove("on");
   });
-  if (active) active.classList.add("on");
+  if (!active) return;
+  active.classList.add("on");
+  if (source && source.open) active.scrollIntoView({ block: "nearest" });
 }
 
 // 折叠状态跨刷新保留（工单 #3 的验收点）
@@ -132,6 +171,78 @@ function show(snap) {
   panel.className = snap.status;
   const log = (snap.log || []).map((line) => `<li>${plain(line)}</li>`).join("");
   panel.innerHTML = `<b>${plain(snap.stage)}</b><span>${plain(snap.detail)}</span><ul>${log}</ul>`;
+}
+
+// 首页：拖进来一个视频 → 上传 → 导入 + 转码 → 打开笔记页
+const drop = document.getElementById("drop");
+const pick = document.getElementById("pick");
+const up = document.getElementById("up");
+
+if (drop && pick && up) {
+  drop.addEventListener("dragover", (event) => {
+    event.preventDefault();
+    drop.classList.add("over");
+  });
+  drop.addEventListener("dragleave", () => drop.classList.remove("over"));
+  drop.addEventListener("drop", (event) => {
+    event.preventDefault();
+    drop.classList.remove("over");
+    const file = event.dataTransfer.files[0];
+    if (file) send(file);
+  });
+  drop.addEventListener("click", () => pick.click());
+  drop.addEventListener("keydown", (event) => {
+    if (event.key === "Enter" || event.key === " ") pick.click();
+  });
+  pick.addEventListener("change", () => {
+    if (pick.files[0]) send(pick.files[0]);
+  });
+}
+
+function send(file) {
+  up.hidden = false;
+  up.className = "";
+  const xhr = new XMLHttpRequest();
+  xhr.open("POST", "/upload");
+  xhr.setRequestHeader("X-File-Name", encodeURIComponent(file.name));
+  xhr.upload.onprogress = (event) => {
+    if (event.lengthComputable) say(`上传 ${Math.round((event.loaded / event.total) * 100)}%`);
+  };
+  xhr.onload = () => {
+    const note = xhr.responseText || "上传失败。";
+    if (xhr.status !== 200) return say(note, true);
+    let data;
+    try {
+      data = JSON.parse(note);
+    } catch (error) {
+      return say("服务端回的不是 JSON，传失败了。", true);
+    }
+    watch(data);
+  };
+  xhr.onerror = () => say("上传中断了，本地服务还开着吗？", true);
+  xhr.send(file);
+}
+
+async function watch(data) {
+  say(`正在导入 ${data.name}，接着转码…`);
+  for (;;) {
+    const reply = await fetch(`/job/${data.job}`);
+    const snap = reply.ok ? await reply.json().catch(() => null) : null;
+    if (!snap) return;
+    if (snap.status === "done") {
+      say("好了，正在打开笔记页…");
+      location.href = `/p/${data.project}`;
+      return;
+    }
+    if (snap.status === "failed") return say(snap.detail || "导入或转码失败了。", true);
+    say(snap.detail || "转码中…");
+    await new Promise((done) => setTimeout(done, 700));
+  }
+}
+
+function say(message, failed) {
+  up.textContent = message;
+  up.className = failed ? "failed" : "";
 }
 
 function plain(value) {

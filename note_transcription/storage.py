@@ -16,6 +16,7 @@ DATA_DIR_ENV = "NT_DATA_DIR"
 SOURCE_FILE = "source.json"
 TRANSCRIPT_FILE = "transcript.json"
 VIDEO_SUBDIR = "videos"
+UPLOAD_SUBDIR = "uploads"
 
 
 def data_dir(override: str | os.PathLike[str] | None = None) -> Path:

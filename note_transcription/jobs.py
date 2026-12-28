@@ -17,7 +17,9 @@ from pathlib import Path
 
 from .storage import project_id
 
-STEPS = ("prepare", "transcribe", "note")
+STEPS = ("import", "prepare", "transcribe", "note")
+PAGE_STEPS = ("prepare", "transcribe", "note")  # import 由上传自己带上，不给按钮
+FORCEABLE = {"prepare", "transcribe", "note"}
 MAX_BODY = 4096
 
 
@@ -29,13 +31,21 @@ class JobError(Exception):
 class Job:
     id: str
     project_id: str
-    step: str
+    steps: tuple[str, ...] | str
     stage: str = "排队中"
     lines: list[str] = field(default_factory=list)
     status: str = "running"
     started_at: float = field(default_factory=time.time)
     finished_at: float | None = None
     exit_code: int | None = None
+
+    def __post_init__(self) -> None:
+        if isinstance(self.steps, str):
+            self.steps = (self.steps,)
+
+    @property
+    def step(self) -> str:
+        return " → ".join(self.steps)
 
     @property
     def detail(self) -> str:
@@ -87,13 +97,15 @@ class Registry:
         self._gate = threading.Lock()
         self._jobs: dict[str, Job] = {}
 
-    def start(self, video_path, base_dir, step: str, force: bool = False) -> Job:
+    def start(self, video_path, base_dir, steps, force: bool = False) -> Job:
         from . import cli  # 延迟导入：cli 已经导入了 workbench
 
-        if step not in STEPS:
-            raise JobError(f"不认识的步骤 {step}，可选：{'、'.join(STEPS)}")
+        steps = (steps,) if isinstance(steps, str) else tuple(steps)
+        unknown = [step for step in steps if step not in STEPS]
+        if unknown:
+            raise JobError(f"不认识的步骤 {unknown[0]}，可选：{'、'.join(STEPS)}")
         video = Path(video_path)
-        job = Job(uuid.uuid4().hex[:8], project_id(video), step)
+        job = Job(uuid.uuid4().hex[:8], project_id(video), steps)
         with self._lock:
             busy = next(
                 (j for j in self._jobs.values() if j.status == "running" and j.project_id == job.project_id),
@@ -108,15 +120,20 @@ class Registry:
 
     def _run(self, job: Job, cli, video_path, base_dir, force: bool) -> None:
         tee = Tee(job)
-        args = [job.step, str(video_path), "--data-dir", str(base_dir)]
-        if force:
-            args.append("--force")
         # redirect_stdout 是进程级的：两个任务同时跑会把日志灌进对方的任务里，
         # 所以一次只让一条流水线占用标准输出，后来的停在「排队中」。
         with self._gate:
             try:
                 with contextlib.redirect_stdout(tee), contextlib.redirect_stderr(tee):
-                    job.exit_code = cli.main(args)
+                    code = 0
+                    for step in job.steps:
+                        args = [step, str(video_path), "--data-dir", str(base_dir)]
+                        if force and step in FORCEABLE:
+                            args.append("--force")
+                        code = cli.main(args)
+                        if code:
+                            break
+                    job.exit_code = code
                 job.status = "done" if job.exit_code == 0 else "failed"
                 job.stage = "完成" if job.status == "done" else "失败"
             except Exception as exc:  # 后台线程里抛出去就没人接住了

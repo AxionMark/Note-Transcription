@@ -144,7 +144,7 @@ class RunRouteTest(JobTest):
 
     def test_page_offers_the_steps_and_warns_about_spend(self):
         page = self.request(f"/p/{self.project.root.name}")[1]
-        for step in jobs.STEPS:
+        for step in jobs.PAGE_STEPS:
             self.assertIn(f'data-step="{step}"', page)
         self.assertIn("花你 key 的额度", page)
         self.assertIn("/static/app.js", page)

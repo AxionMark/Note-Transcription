@@ -303,14 +303,11 @@ def cmd_note(args: argparse.Namespace) -> int:
 
 def cmd_serve(args: argparse.Namespace) -> int:
     base_dir = data_dir(args.data_dir)
-    try:
-        server = workbench.serve(base_dir, args.port)
-    except workbench.WorkbenchError as exc:
-        raise UserError(str(exc)) from exc
+    server = workbench.serve(base_dir, args.port)
     port = server.server_address[1]
     print(f"工作台已就绪  http://127.0.0.1:{port}")
     print(f"  数据目录  {base_dir}")
-    print(f"  只读      页面不会上传任何文件，也不显示视频的绝对路径。")
+    print("  本机      只监听 127.0.0.1，拖进来的视频留在数据目录里，不传到任何远端。")
     print("  停止      Ctrl + C")
     try:
         server.serve_forever()

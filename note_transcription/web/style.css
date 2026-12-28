@@ -42,6 +42,48 @@ code {
   border-top: 1px solid var(--line);
 }
 
+.drop {
+  display: grid;
+  gap: 4px;
+  margin-bottom: 20px;
+  border: 1px dashed var(--line);
+  border-radius: 10px;
+  padding: 22px 16px;
+  background: var(--wash);
+  cursor: pointer;
+}
+
+.drop:hover,
+.drop.over,
+.drop:focus-visible {
+  border-color: var(--link);
+  outline: none;
+}
+
+.drop b {
+  font-size: 15px;
+}
+
+.drop span {
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.drop input[type="file"] {
+  display: none;
+}
+
+#up {
+  display: block;
+  margin: -8px 0 18px;
+  color: var(--muted);
+  font-size: 13px;
+}
+
+#up.failed {
+  color: #b91c1c;
+}
+
 .list a {
   display: grid;
   grid-template-columns: 1fr auto auto;
@@ -207,12 +249,56 @@ video {
   overflow: auto;
 }
 
+.find {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 0 12px;
+}
+
+#query {
+  flex: 1;
+  min-width: 0;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  padding: 5px 9px;
+  font: inherit;
+  font-size: 14px;
+}
+
+#query:focus-visible {
+  outline: 2px solid var(--link);
+  outline-offset: 1px;
+}
+
+#hits {
+  color: var(--muted);
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.hint {
+  color: var(--muted);
+  font-size: 12px;
+  margin: 8px 12px 6px;
+}
+
 #lines li {
   display: flex;
   gap: 10px;
   padding: 4px 6px;
   border-radius: 5px;
   font-size: 14px;
+  cursor: pointer;
+}
+
+#lines li:hover {
+  background: var(--wash);
+}
+
+#lines mark {
+  background: #ffe9a8;
+  border-radius: 3px;
 }
 
 #lines li.on {
