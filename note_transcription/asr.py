@@ -42,7 +42,7 @@ def _error_detail(payload: bytes) -> str:
     return compact if len(compact) <= MAX_MESSAGE_CHARS else compact[:MAX_MESSAGE_CHARS] + "…"
 
 
-def build_multipart(model: str, audio: bytes) -> tuple[bytes, str]:
+def build_multipart(model: str, audio: bytes, filename: str, content_type: str) -> tuple[bytes, str]:
     boundary = "----nt" + secrets.token_hex(16)
     parts = bytearray()
     parts += (
@@ -50,8 +50,8 @@ def build_multipart(model: str, audio: bytes) -> tuple[bytes, str]:
         'Content-Disposition: form-data; name="model"\r\n\r\n'
         f"{model}\r\n"
         f"--{boundary}\r\n"
-        'Content-Disposition: form-data; name="file"; filename="chunk.wav"\r\n'
-        "Content-Type: audio/wav\r\n\r\n"
+        f'Content-Disposition: form-data; name="file"; filename="{filename}"\r\n'
+        f"Content-Type: {content_type}\r\n\r\n"
     ).encode("utf-8")
     parts += audio
     parts += f"\r\n--{boundary}--\r\n".encode("utf-8")
@@ -87,19 +87,21 @@ def transcribe(
     provider: Provider,
     api_key: str,
     audio: bytes,
+    filename: str,
+    content_type: str,
     timeout: float = 180.0,
     attempts: int = 3,
     backoff: float = 2.0,
     sleep=time.sleep,
 ) -> str:
-    """把一段 wav 交给服务商，返回整理过的文本。"""
+    """把一段音频交给服务商，返回整理过的文本。"""
     if not provider.base_url.startswith(("http://", "https://")):
         raise AsrError(f"接口地址不合法：{provider.base_url}")
     if not api_key:
         raise AsrError("没有 API key，填进 .env 的 NT_ASR_API_KEY。")
 
     url = provider.base_url.rstrip("/") + "/audio/transcriptions"
-    body, boundary = build_multipart(provider.model, audio)
+    body, boundary = build_multipart(provider.model, audio, filename, content_type)
     payload: dict = {}
     for attempt in range(1, attempts + 1):
         try:

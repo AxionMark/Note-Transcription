@@ -14,7 +14,7 @@ from .doctor import run as run_checks
 from .probe import ProbeError, probe
 from .storage import TRANSCRIPT_FILE, Project, build_record, data_dir, now_stamp, open_project
 from .transcode import TranscodeError, artifacts_exist, prepare
-from .transcribe import BYTES_PER_SECOND, Chunk, TranscribeError, build_plan
+from .transcribe import Chunk, Plan, TranscribeError, build_plan
 from .transcribe import run as run_transcribe
 
 
@@ -141,15 +141,15 @@ def _progress_line(finished: int, total: int, chunk: Chunk, from_cache: bool) ->
     sys.stdout.flush()
 
 
-def _print_plan(provider, chunks: list[Chunk], duration: float, audio: Path) -> None:
-    seconds = sum(chunk.duration for chunk in chunks)
+def _print_plan(provider, plan: Plan) -> None:
+    seconds = sum(chunk.duration for chunk in plan.chunks)
     print(f"  服务商    {provider.label}  {provider.model}")
     print(f"  上传到    {provider.base_url}/audio/transcriptions")
-    print(f"  音频      {audio.name}  {format_duration(duration)}  {format_size(audio.stat().st_size)}")
-    print(f"  切片      {len(chunks)} 段  平均 {seconds / len(chunks):.1f} 秒/段  静音点优先")
-    print(f"  预计上传  {format_size(int(seconds * BYTES_PER_SECOND))}")
-    edges = " → ".join(f"{chunk.end:.1f}" for chunk in chunks[:6])
-    if len(chunks) > 6:
+    print(f"  音频      {plan.audio.name}  {format_duration(plan.duration)}  {format_size(plan.audio.stat().st_size)}")
+    print(f"  切片      {len(plan.chunks)} 段  平均 {seconds / len(plan.chunks):.1f} 秒/段  静音点优先")
+    print(f"  预计上传  {format_size(int(seconds * plan.fmt.bytes_per_second))}  {plan.fmt.describe}")
+    edges = " → ".join(f"{chunk.end:.1f}" for chunk in plan.chunks[:6])
+    if len(plan.chunks) > 6:
         edges += " → …"
     print(f"  切点      {edges}")
 
@@ -168,15 +168,15 @@ def cmd_transcribe(args: argparse.Namespace) -> int:
     print(f"转写 {video_path.name}")
     try:
         if args.dry_run:
-            _print_plan(provider, *build_plan(project, provider))
+            _print_plan(provider, build_plan(project, provider))
             print("\n只出计划，没有联网。")
             return 0
         api_key, key_source = find_api_key(provider, base_dir)
         if api_key is None:
             where = f"去 {provider.key_page} 建一个" if provider.key_page else "在你配置的转写服务里建一个"
             raise UserError(f"没找到转写用的 API key。{where}，照 .env.example 填进 .env。")
-        def announce(chunks: list[Chunk], duration: float, audio: Path) -> None:
-            _print_plan(provider, chunks, duration, audio)
+        def announce(plan: Plan) -> None:
+            _print_plan(provider, plan)
             print(f"  API key   {describe_key(api_key)}  来源 {key_source}\n")
 
         result = run_transcribe(

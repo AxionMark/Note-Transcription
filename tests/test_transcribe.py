@@ -23,7 +23,14 @@ from note_transcription.asr import AsrError
 from note_transcription.cli import main
 from note_transcription.config import DEFAULT_PROVIDER
 from note_transcription.storage import open_project
-from note_transcription.transcribe import Chunk, chunk_bytes, plan_chunks, silence_points
+from note_transcription.transcribe import (
+    MP3_FORMAT,
+    WAV_FORMAT,
+    Chunk,
+    chunk_bytes,
+    plan_chunks,
+    silence_points,
+)
 
 TEST_KEY = "sk-fake-local-test-key-9876543210"
 
@@ -81,6 +88,7 @@ class Handler(BaseHTTPRequestHandler):
                     "auth": self.headers.get("Authorization"),
                     "model": fields["model"].get_content().strip(),
                     "filename": fields["file"].get_param("filename", header="content-disposition"),
+                    "mime": fields["file"].get_content_type(),
                     "audio": fields["file"].get_content(),
                 }
             )
@@ -109,17 +117,30 @@ def serve() -> tuple[ThreadingHTTPServer, str]:
     return server, f"http://127.0.0.1:{server.server_address[1]}/v1"
 
 
+ENCODERS_WITH_LAME = (
+    "  A....D libmp3lame           libmp3lame MP3 (MPEG audio layer 3) (codec mp3)\n"
+    "  A....D pcm_s16le            PCM signed 16-bit little-endian (codec pcm_s16le)\n"
+)
+ENCODERS_WITHOUT_LAME = (
+    "  A....D pcm_s16le            PCM signed 16-bit little-endian (codec pcm_s16le)\n"
+)
+
+
 def ffmpeg(*args: str) -> None:
     subprocess.run([shutil.which("ffmpeg"), "-hide_banner", "-nostdin", "-loglevel", "error", *args], check=True, capture_output=True)
 
 
-def pcm_samples(wav_bytes: bytes) -> array.array:
-    """跳过 wav 头部和元数据块，直接读采样。"""
-    offset = wav_bytes.find(b"data")
-    if offset < 0:
-        raise AssertionError("拿到的不是带 data 块的 wav")
+def decode_samples(data: bytes) -> array.array:
+    """把上传用的切片字节解码成采样，不假设容器格式。"""
+    result = subprocess.run(
+        [shutil.which("ffmpeg"), "-hide_banner", "-nostdin", "-loglevel", "error",
+         "-i", "pipe:0", "-f", "s16le", "-ac", "1", "-ar", "16000", "pipe:1"],
+        input=data,
+        capture_output=True,
+        check=True,
+    )
     samples = array.array("h")
-    samples.frombytes(wav_bytes[offset + 8:])
+    samples.frombytes(result.stdout)
     return samples
 
 
@@ -148,6 +169,7 @@ class TranscribeTest(unittest.TestCase):
         self.addCleanup(shutil.rmtree, self.tmp, True)
         self.server, self.base_url = serve()
         self.addCleanup(self.server.shutdown)
+        self.addCleanup(self.server.server_close)
         self.environ = mock.patch.dict(
             "os.environ",
             {"NT_ASR_BASE_URL": self.base_url, "NT_ASR_API_KEY": TEST_KEY},
@@ -165,6 +187,11 @@ class TranscribeTest(unittest.TestCase):
         workers = mock.patch("note_transcription.transcribe.MAX_WORKERS", 1)
         workers.start()
         self.addCleanup(workers.stop)
+        encoders = mock.patch(
+            "note_transcription.transcribe.list_encoders", return_value=ENCODERS_WITH_LAME
+        )
+        encoders.start()
+        self.addCleanup(encoders.stop)
 
     def cli(self, *args: str) -> tuple[int, str]:
         out, err = io.StringIO(), io.StringIO()
@@ -224,11 +251,13 @@ class TranscribeTest(unittest.TestCase):
             "-filter_complex", "[0:a][1:a]concat=n=2:v=0:a=1",
             "-ac", "1", "-ar", "16000", "-c:a", "pcm_s16le", str(wav),
         )
-        loud = pcm_samples(chunk_bytes(wav, Chunk(1, 2.0, 7.0)))
-        quiet = pcm_samples(chunk_bytes(wav, Chunk(2, 11.0, 16.0)))
-        self.assertEqual(len(loud), 5 * 16000)
-        self.assertGreater(max(abs(sample) for sample in loud), 2000)
-        self.assertLess(max(abs(sample) for sample in quiet), 8)
+        for fmt in (MP3_FORMAT, WAV_FORMAT):
+            with self.subTest(格式=fmt.name):
+                loud = decode_samples(chunk_bytes(wav, Chunk(1, 2.0, 7.0), fmt))
+                quiet = decode_samples(chunk_bytes(wav, Chunk(2, 11.0, 16.0), fmt))
+                self.assertAlmostEqual(len(loud) / 16000, 5.0, delta=0.1)
+                self.assertGreater(max(abs(sample) for sample in loud), 2000)
+                self.assertLess(max(abs(sample) for sample in quiet), 8)
 
     def test_non_ascii_key_fails_with_a_clear_message(self):
         provider = replace(DEFAULT_PROVIDER, base_url=self.base_url)
@@ -237,12 +266,54 @@ class TranscribeTest(unittest.TestCase):
                 provider,
                 "本地写法的密钥",
                 b"RIFFfake-wav",
+                "chunk.mp3",
+                "audio/mpeg",
                 timeout=5,
                 attempts=3,
                 sleep=lambda _seconds: None,
             )
         self.assertIn("装不下", str(caught.exception))
         self.assertEqual(FAKE.requests, [])
+
+    def test_mp3_chunks_cost_much_less_than_wav(self):
+        video = self.material(loud=6, quiet=2, rounds=4)
+        audio = open_project(video, self.tmp).root / "audio.wav"
+        chunk = Chunk(1, 0.0, 12.0)
+        packed = chunk_bytes(audio, chunk, MP3_FORMAT)
+        raw = chunk_bytes(audio, chunk, WAV_FORMAT)
+        # 切片字节率要和常量对得上，否则服务商单次上限和流量预估都是算错的。
+        self.assertLess(abs(len(raw) / chunk.duration - WAV_FORMAT.bytes_per_second), 500)
+        self.assertLess(abs(len(packed) / chunk.duration - MP3_FORMAT.bytes_per_second), 800)
+        self.assertLess(len(packed), len(raw) / 3)
+
+    def test_falls_back_to_wav_without_lame(self):
+        video = self.material(loud=6, quiet=2, rounds=6)
+        with mock.patch(
+            "note_transcription.transcribe.list_encoders", return_value=ENCODERS_WITHOUT_LAME
+        ):
+            code, text = self.cli("transcribe", str(video))
+        self.assertEqual(code, 0, text)
+        self.assertIn("wav 未压缩", text)
+        self.assertEqual(FAKE.requests[0]["filename"], "chunk.wav")
+        self.assertEqual(FAKE.requests[0]["mime"], "audio/wav")
+        transcript = json.loads(
+            (open_project(video, self.tmp).root / "transcript.json").read_text(encoding="utf-8")
+        )
+        self.assertEqual(transcript["upload"]["format"], "wav")
+
+    def test_format_switch_does_not_reuse_stale_cache(self):
+        video = self.material(loud=6, quiet=2, rounds=6)
+        code, text = self.cli("transcribe", str(video))
+        self.assertEqual(code, 0, text)
+        uploaded = len(FAKE.requests)
+
+        with mock.patch(
+            "note_transcription.transcribe.list_encoders", return_value=ENCODERS_WITHOUT_LAME
+        ):
+            code, text = self.cli("transcribe", str(video))
+        self.assertEqual(code, 0, text)
+        self.assertGreater(len(FAKE.requests), uploaded, "换了上传格式还复用旧缓存")
+        self.assertIn("复用缓存 0", text)
 
     def test_silence_points_land_inside_the_gaps(self):
         video = self.material(loud=6, quiet=2, rounds=2)
@@ -269,6 +340,7 @@ class TranscribeTest(unittest.TestCase):
         self.assertEqual(code, 0, text)
         self.assertIn("只出计划，没有联网", text)
         self.assertIn("静音点优先", text)
+        self.assertIn("mp3 48k", text)
         self.assertIn(f"上传到    {self.base_url}/audio/transcriptions", text)
         self.assertIn(self.base_url, text)
         self.assertIn("自定义服务", text)
@@ -289,15 +361,17 @@ class TranscribeTest(unittest.TestCase):
         self.assertEqual(FAKE.requests[0]["auth"], f"Bearer {TEST_KEY}")
         self.assertEqual(FAKE.requests[0]["path"], "/v1/audio/transcriptions")
         self.assertEqual(FAKE.requests[0]["model"], DEFAULT_PROVIDER.model)
-        self.assertEqual(FAKE.requests[0]["filename"], "chunk.wav")
+        self.assertEqual(FAKE.requests[0]["filename"], "chunk.mp3")
+        self.assertEqual(FAKE.requests[0]["mime"], "audio/mpeg")
         self.assertEqual(segments[0]["text"], "第1段 转写结果")
         self.assertEqual(segments[0]["index"], 1)
         self.assertEqual(segments[-1]["end"], transcript["audio"]["duration_seconds"])
         self.assertEqual(transcript["provider"]["base_url"], self.base_url)
+        self.assertEqual(transcript["upload"]["format"], "mp3")
         for segment in segments:
-            expected = int(segment["duration"] * 32000)
+            expected = int(segment["duration"] * MP3_FORMAT.bytes_per_second)
             received = len(FAKE.requests[segment["index"] - 1]["audio"])
-            self.assertAlmostEqual(received, expected, delta=expected * 0.05 + 4000)
+            self.assertAlmostEqual(received, expected, delta=expected * 0.1 + 4000)
 
         record = project.read_source()
         self.assertEqual(record["artifacts"]["transcript"]["file"], "transcript.json")

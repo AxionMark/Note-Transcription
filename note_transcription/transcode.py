@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import re
 import shutil
 import subprocess
 import time
@@ -28,6 +29,30 @@ class Prepared:
     audio: dict | None
     elapsed_seconds: float
     silent: bool
+
+
+def list_encoders() -> str:
+    """当前 ffmpeg 构建的编码器清单，找不到或问不出 ffmpeg 时返回空串。"""
+    exe = shutil.which("ffmpeg")
+    if exe is None:
+        return ""
+    try:
+        result = subprocess.run(
+            [exe, "-hide_banner", "-encoders"],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=60,
+            check=False,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return ""
+    return result.stdout or ""
+
+
+def encoder_available(encoders: str, name: str) -> bool:
+    return re.search(rf"^\s*\S{{6}}\s+{re.escape(name)}\b", encoders, re.M) is not None
 
 
 def _run_ffmpeg(args: list[str]) -> None:

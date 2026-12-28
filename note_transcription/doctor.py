@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import platform
-import re
 import shutil
 import subprocess
 import sys
@@ -11,6 +10,8 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from .config import Provider, describe_key, find_api_key, load_provider
+from .transcode import encoder_available, list_encoders
+from .transcribe import chunk_format
 
 
 @dataclass(frozen=True)
@@ -48,10 +49,6 @@ def _version(raw: str) -> str:
     return line.split()[-1] if "version" not in line else line.split()[2]
 
 
-def _has_encoder(encoders: str, name: str) -> bool:
-    return re.search(rf"^\s*\S{{6}}\s+{re.escape(name)}\b", encoders, re.M) is not None
-
-
 def _check_python() -> Check:
     current = ".".join(str(part) for part in sys.version_info[:3])
     supported = sys.version_info >= (3, 10)
@@ -75,13 +72,10 @@ def _check_encoders() -> list[Check]:
     exe = shutil.which("ffmpeg")
     if exe is None:
         return [Check("编码器", False, "ffmpeg 缺失，跳过检查", "先装 ffmpeg。")]
-    encoders = _text([exe, "-hide_banner", "-encoders"], timeout=60)
+    encoders = list_encoders()
     checks = []
-    for name, why in (
-        ("libx264", "浏览器播放要转成 H.264"),
-        ("aac", "浏览器播放要转成 AAC"),
-    ):
-        found = _has_encoder(encoders, name)
+    for name in ("libx264", "aac"):
+        found = encoder_available(encoders, name)
         checks.append(
             Check(
                 f"编码器 {name}",
@@ -90,7 +84,19 @@ def _check_encoders() -> list[Check]:
                 "" if found else "换一个带 x264 的构建，Windows 可用 gyan.dev 或 BtbN 的 full 版。",
             )
         )
+    checks.append(_check_upload_format(encoders))
     return checks
+
+
+def _check_upload_format(encoders: str) -> Check:
+    """没有 lame 也能转写，只是流量大几倍，值得单独说一声。"""
+    fmt = chunk_format(encoder_available(encoders, "libmp3lame"))
+    return Check(
+        "切片上传格式",
+        True,
+        f"{fmt.describe}  预计 {fmt.megabytes_per_hour} MB/小时",
+        "" if fmt.name == "mp3" else "装带 lame 的 ffmpeg（gyan.dev 或 BtbN 的 full 版）能省下这么多流量。",
+    )
 
 
 def _check_data_dir(base_dir: Path) -> Check:

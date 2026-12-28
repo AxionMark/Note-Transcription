@@ -16,7 +16,7 @@ from . import asr
 from .config import Provider
 from .probe import probe
 from .storage import TRANSCRIPT_FILE, Project, now_stamp
-from .transcode import AUDIO_FILE, SAMPLE_RATE
+from .transcode import AUDIO_FILE, SAMPLE_RATE, encoder_available, list_encoders
 
 CACHE_FILE = ".transcribe-cache.json"
 TARGET_SECONDS = 25.0
@@ -25,7 +25,35 @@ TAIL_SECONDS = 2.0
 SILENCE_DB = -35.0
 SILENCE_MIN_HOLD = 0.25
 MAX_WORKERS = 4
-BYTES_PER_SECOND = SAMPLE_RATE * 2
+MP3_KBPS = 48
+
+
+@dataclass(frozen=True)
+class ChunkFormat:
+    name: str
+    suffix: str
+    mime: str
+    bytes_per_second: int
+    describe: str
+    flags: tuple[str, ...]
+
+    @property
+    def megabytes_per_hour(self) -> int:
+        return round(self.bytes_per_second * 3600 / (1024 * 1024))
+
+
+MP3_FORMAT = ChunkFormat(
+    "mp3", ".mp3", "audio/mpeg", MP3_KBPS * 1000 // 8, f"mp3 {MP3_KBPS}k 压缩",
+    ("-c:a", "libmp3lame", "-b:a", f"{MP3_KBPS}k"),
+)
+WAV_FORMAT = ChunkFormat(
+    "wav", ".wav", "audio/wav", SAMPLE_RATE * 2, "wav 未压缩", ("-c:a", "pcm_s16le")
+)
+
+
+def chunk_format(lame_available: bool) -> ChunkFormat:
+    """优先压成 mp3；构建里没有 lame 就退回 wav，宁可多花流量也要能跑。"""
+    return MP3_FORMAT if lame_available else WAV_FORMAT
 
 
 class TranscribeError(Exception):
@@ -57,6 +85,14 @@ class Stats:
 class Result:
     segments: list
     stats: Stats
+
+
+@dataclass(frozen=True)
+class Plan:
+    chunks: list[Chunk]
+    duration: float
+    audio: Path
+    fmt: ChunkFormat
 
 
 def _ffmpeg_exe() -> str:
@@ -118,14 +154,14 @@ def plan_chunks(duration: float, points: list[float], max_seconds: float) -> lis
     return chunks
 
 
-def chunk_bytes(audio: Path, chunk: Chunk) -> bytes:
-    """把一段音频取成 wav 字节，不落临时文件。"""
+def chunk_bytes(audio: Path, chunk: Chunk, fmt: ChunkFormat) -> bytes:
+    """把一段音频取成字节，不落临时文件。"""
     result = subprocess.run(
         [
             _ffmpeg_exe(), "-hide_banner", "-nostdin", "-loglevel", "error", "-y",
             "-ss", f"{chunk.start:.3f}", "-t", f"{chunk.duration:.3f}", "-i", str(audio),
-            "-vn", "-sn", "-dn", "-ac", "1", "-ar", str(SAMPLE_RATE),
-            "-c:a", "pcm_s16le", "-f", "wav", "pipe:1",
+            "-vn", "-sn", "-dn", "-map_metadata", "-1", "-ac", "1", "-ar", str(SAMPLE_RATE),
+            *fmt.flags, "-f", fmt.name, "pipe:1",
         ],
         capture_output=True,
         check=False,
@@ -138,9 +174,9 @@ def chunk_bytes(audio: Path, chunk: Chunk) -> bytes:
     return result.stdout
 
 
-def _signature(provider: Provider, audio: Path) -> str:
+def _signature(provider: Provider, audio: Path, fmt: ChunkFormat) -> str:
     stat = audio.stat()
-    raw = f"{provider.base_url}|{provider.model}|{stat.st_size}|{stat.st_mtime_ns}"
+    raw = f"{provider.base_url}|{provider.model}|{fmt.name}|{stat.st_size}|{stat.st_mtime_ns}"
     return hashlib.sha1(raw.encode("utf-8")).hexdigest()[:16]
 
 
@@ -159,7 +195,7 @@ def _save_cache(project: Project, signature: str, plan: list, done: dict[int, st
     )
 
 
-def build_plan(project: Project, provider: Provider) -> tuple[list[Chunk], float, Path]:
+def build_plan(project: Project, provider: Provider) -> Plan:
     """扫描静音点并给出切片计划，全程不联网。"""
     audio = project.root / AUDIO_FILE
     if not audio.is_file():
@@ -167,8 +203,14 @@ def build_plan(project: Project, provider: Provider) -> tuple[list[Chunk], float
     info = probe(audio, require_video=False)
     if not info.duration_seconds:
         raise TranscribeError(f"{AUDIO_FILE} 读不出时长，先重跑 nt prepare --force。")
-    max_seconds = min(float(provider.max_seconds), provider.max_bytes / BYTES_PER_SECOND)
-    return plan_chunks(info.duration_seconds, silence_points(audio), max_seconds), info.duration_seconds, audio
+    fmt = chunk_format(encoder_available(list_encoders(), "libmp3lame"))
+    max_seconds = min(float(provider.max_seconds), provider.max_bytes / fmt.bytes_per_second)
+    return Plan(
+        chunks=plan_chunks(info.duration_seconds, silence_points(audio), max_seconds),
+        duration=info.duration_seconds,
+        audio=audio,
+        fmt=fmt,
+    )
 
 
 def run(
@@ -182,12 +224,13 @@ def run(
 ) -> Result:
     """转写整个项目，写出 transcript.json，中断后重跑只补没完成的片段。"""
     workers = workers or MAX_WORKERS
-    chunks, duration, audio = build_plan(project, provider)
+    planned = build_plan(project, provider)
+    chunks, audio, fmt = planned.chunks, planned.audio, planned.fmt
     if on_plan is not None:
-        on_plan(chunks, duration, audio)
-    plan = [[chunk.start, chunk.end] for chunk in chunks]
-    signature = _signature(provider, audio)
-    done: dict[int, str] = {} if force else _load_cache(project, signature, plan)
+        on_plan(planned)
+    spans = [[chunk.start, chunk.end] for chunk in chunks]
+    signature = _signature(provider, audio, fmt)
+    done: dict[int, str] = {} if force else _load_cache(project, signature, spans)
 
     stats = Stats(total=len(chunks))
     lock = threading.Lock()
@@ -214,8 +257,8 @@ def run(
             report(chunk, True)
             return
         try:
-            data = chunk_bytes(audio, chunk)
-            text = asr.transcribe(provider, api_key, data)
+            data = chunk_bytes(audio, chunk, fmt)
+            text = asr.transcribe(provider, api_key, data, f"chunk{fmt.suffix}", fmt.mime)
         except (TranscribeError, asr.AsrError, OSError) as exc:
             abort.set()
             errors.append(f"第 {chunk.index}/{stats.total} 段：{exc}")
@@ -224,7 +267,7 @@ def run(
             done[chunk.index] = text
             stats.uploaded += 1
             stats.bytes_sent += len(data)
-            _save_cache(project, signature, plan, done)
+            _save_cache(project, signature, spans, done)
         report(chunk, False)
 
     with ThreadPoolExecutor(max_workers=max(1, workers)) as pool:
@@ -247,8 +290,9 @@ def run(
         "id": project.root.name,
         "created_at": now_stamp(),
         "provider": {"label": provider.label, "model": provider.model, "base_url": provider.base_url},
+        "upload": {"format": fmt.name, "bytes_per_second": fmt.bytes_per_second},
         "audio": {"file": AUDIO_FILE, "size_bytes": audio.stat().st_size,
-                  "sample_rate": SAMPLE_RATE, "duration_seconds": duration},
+                  "sample_rate": SAMPLE_RATE, "duration_seconds": planned.duration},
         "segments": segments,
         "stats": asdict(stats),
     }
