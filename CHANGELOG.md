@@ -2,6 +2,16 @@
 
 版本号按「里程碑做完了」递增，不追语义化版本。日期是提交日期。
 
+## 未发布 — 2026-12-28（工单 #9：Windows 桌面端）
+
+- 新增桌面入口 `nt desktop`（打包后是双击的 `帧记.exe`）：起本机工作台并自动打开浏览器，用户不用碰命令行。数据目录跟 `nt serve` 是同一个，命令行导入过的项目在桌面版里直接能重新打开；卸载也不碰它。
+- 再点一次图标不会起第二个服务：数据目录下的 `desktop.json` 记着端口，探测到还活着就只把页面再开一次；上一次崩了留下的死记录会被清掉。
+- 页面右上角多一个「退出桌面应用」：POST `/quit` 要带一次性令牌，令牌只发给本机页面、不落盘，自定义头会触发 CORS 预检，别的网站停不掉它。`nt serve` 那扇照旧靠 Ctrl + C，没有这个按钮。
+- ffmpeg 改为「先认 PATH，再翻常见安装目录」：winget 包目录、scoop、choco、`Program Files\ffmpeg\bin`，最后是 `<数据目录>\tools`。桌面版不内置 ffmpeg，找不到就在页面顶部写清去哪儿装（含 `winget install Gyan.FFmpeg`）或者把两个 exe 放哪儿。
+- 打包配置进 `packaging/windows/`：`desktop.spec`（PyInstaller onedir、无控制台窗口）、`installer.iss`（Inno Setup 6，默认装进当前用户目录，不需要管理员）、`build.ps1`（一次性构建虚拟环境 → onedir → 扫一遍产物有没有媒体 / 密钥 / 测试数据 → 编安装包）。构建期只多用一个 PyInstaller，运行时仍是零第三方依赖。
+- 安装包按普通用户的方式走了一遍：静默装 → 双击起服务 → 页面退出 → 静默卸载，24 项检查全过（装在临时目录、用临时数据目录，不动已装的那份）。冻结包认得出数据目录 `.env` 里的 key 和 `NT_ASR_BASE_URL`，卸载只删安装目录，用户数据留着。
+- 207 项标准库单元测试：新增 `tests/test_desktop.py`（23 项）覆盖单实例复用、退出令牌的 403 / 202、运行记录不含令牌、老项目在桌面里打开、ffmpeg 缺失时的页面指引和英文文案；`tests/test_packaging.py`（7 项）盯住打包配置——`datas` 只带 `web/`、`[Files]` 只指 onedir 产物、不写 `[UninstallDelete]`、包里没有媒体和密钥。
+
 ## 未发布 — 2026-12-28（工单 #8 / #11 / #13：中英文界面）
 
 - 工作台界面加中英切换：右上角「English / 中文」，选一次写进 cookie（`nt-lang`，一年），刷新和换页都跟着走；没选过的浏览器第一次打开按 `Accept-Language` 定语言。

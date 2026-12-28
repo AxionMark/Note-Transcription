@@ -22,6 +22,16 @@ pip install .
 
 只装标准库，没有第三方依赖。装完会有 `nt` 命令；没装到 PATH 上就用 `python -m note_transcription` 代替下面所有的 `nt`。
 
+### 不想装 Python：Windows 桌面版
+
+双击就能用的安装包（`帧记-<版本>-win64.exe`），构建方式见 [packaging/windows/README.md](packaging/windows/README.md)。
+
+- 装完从桌面或开始菜单打开「帧记」，它自己在后台起本机服务并弹出浏览器；再点一次不会起第二个。
+- 数据目录和命令行版是同一个（`C:\Users\你\.note-transcription`），用命令行导入过的视频在桌面版里直接能重新打开；卸载不会删这些。
+- 退出用页面右上角的「退出桌面应用」。
+- ffmpeg 仍然要自己装（`winget install Gyan.FFmpeg`）。没装时页面顶部会提示，也可以把 `ffmpeg.exe` 和 `ffprobe.exe` 丢进 `C:\Users\你\.note-transcription\tools`。
+- 安装包没有数字签名，第一次运行会撞 SmartScreen：点「更多信息」→「仍要运行」。
+
 ## 配 key
 
 ```bash
@@ -103,6 +113,7 @@ NT_ASR_MODEL=FunAudioLLM/SenseVoiceSmall
 - 时间标记对齐到句子起点。句内不再细分，句子时间也是推算值（误差在 1 秒上下），不是逐字对齐；转写里没有句级标记的旧项目自动回到片段起点（一段约 25 秒）。
 - 视频没有音轨时 `prepare` 会说明原因，后面的转写拿不到内容。
 - 长素材已实测到 18 分 34 秒：切成 45 段、平均 24.8 秒，切点不会被远处静音拉成超长段；这 45 段拆出 212 句，每句中位 4.7 秒。多片段失败恢复已验证，失败后重跑会复用已完成片段并补传剩余片段。真实拔网线和服务商限流仍未在生产网络中演练。
+- Windows 安装包只在 x64 上构建和验收过，没做 macOS / Linux；安装包未签名，首次运行要过 SmartScreen。
 - 界面支持中文和英文，没做深色模式。第一次打开跟浏览器语言，点右上角「English / 中文」切换后会记住；笔记正文和转写内容跟着视频语言走，不跟着界面翻译。命令行输出目前只有中文。
 
 ## 发布状态
@@ -119,7 +130,7 @@ NT_ASR_MODEL=FunAudioLLM/SenseVoiceSmall
 ## 开发
 
 ```bash
-python -m unittest discover -s tests    # 177 项，全标准库，跑约 2 分 20 秒
+python -m unittest discover -s tests    # 207 项，全标准库，跑约 2 分 30 秒
 ```
 
 `demo/index.html` 是最早的静态交互稿，现在的行为以本文档和代码为准。设计取舍见 [docs/决策记录.md](docs/决策记录.md)，接手须知见 [docs/交接文档.md](docs/交接文档.md)。
