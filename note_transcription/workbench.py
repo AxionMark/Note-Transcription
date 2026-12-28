@@ -13,6 +13,7 @@ from html import escape
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
+from . import jobs
 from .note import NOTE_FILE, format_clock
 from .storage import TRANSCRIPT_FILE, VIDEO_SUBDIR, Project, list_projects
 
@@ -43,12 +44,59 @@ def make_handler(base_dir: Path) -> type[BaseHTTPRequestHandler]:
 # ---------------------------------------------------------------- 路由
 
 
+REGISTRY = jobs.Registry()
+
+
 class WorkbenchHandler(BaseHTTPRequestHandler):
     root_dir: Path
     protocol_version = "HTTP/1.1"
 
     def log_message(self, *args) -> None:
         pass
+
+    def do_POST(self) -> None:  # noqa: N802 - 方法名由 BaseHTTPRequestHandler 规定
+        """唯一允许的写操作：对已经导入的项目启动一条本地流水线。"""
+        parts = [urllib.parse.unquote(p) for p in urllib.parse.urlparse(self.path).path.strip("/").split("/")]
+        if len(parts) != 2 or parts[0] != "run":
+            return self._text(404, "没有这个地址。")
+        payload = self._body()
+        if payload is None:
+            return
+        project = self._project(parts[1])
+        if project is None:
+            return self._text(404, "没有这个项目编号。")
+        record = project.read_source() or {}
+        video = (record.get("source") or {}).get("path")
+        if not video:
+            return self._text(409, "source.json 里没有源文件路径，重新导入一次。")
+        step = str(payload.get("step", ""))
+        try:
+            job = REGISTRY.start(video, self.root_dir, step, bool(payload.get("force")))
+        except jobs.JobError as exc:
+            return self._text(409, str(exc))
+        self._json({"job": job.id, "step": step})
+
+    def _body(self) -> dict | None:
+        """读 JSON 请求体，超过上限直接回 413。"""
+        try:
+            length = int(self.headers.get("Content-Length") or 0)
+        except ValueError:
+            length = 0
+        if length > jobs.MAX_BODY:
+            # 请求体没读完就回包，这条连接不能再留着复用
+            self.close_connection = True
+            self._text(413, "请求体太大了。")
+            return None
+        raw = self.rfile.read(length) if length else b"{}"
+        try:
+            parsed = json.loads(raw.decode("utf-8") or "{}")
+        except (UnicodeDecodeError, json.JSONDecodeError):
+            self._text(400, "请求体不是 JSON。")
+            return None
+        if not isinstance(parsed, dict):
+            self._text(400, "请求体要是一个对象。")
+            return None
+        return parsed
 
     def do_GET(self) -> None:  # noqa: N802 - 方法名由 BaseHTTPRequestHandler 规定
         path = urllib.parse.urlparse(self.path).path
@@ -65,6 +113,11 @@ class WorkbenchHandler(BaseHTTPRequestHandler):
                 if parts[0] == "api":
                     return self._json(api_payload(project))
                 return self._page(page_html(project))
+            if parts[0] == "job" and len(parts) == 2:
+                job = REGISTRY.get(parts[1])
+                if job is None:
+                    return self._text(404, "没有这个任务，可能已经结束了。")
+                return self._json(job.snapshot())
             if parts[0] == "media" and len(parts) == 3:
                 return self._media(parts[1], parts[2])
             return self._text(404, "没有这个地址。")
@@ -192,6 +245,13 @@ def page_html(project: Project) -> str:
     head = (
         f'<header><a href="/">我的笔记</a><i>/</i><b>{escape(summary["name"])}</b>'
         f'<span>{summary["duration_text"]}</span></header>'
+        '<div class="run"><div class="steps">'
+        '<button data-step="prepare">准备素材</button>'
+        '<button data-step="transcribe">转写</button>'
+        '<button data-step="note">生成笔记</button>'
+        '<label><input type="checkbox" id="force">覆盖已有结果</label>'
+        "</div><p class=\"spend\">转写与生成笔记会调用云端服务，花你 key 的额度；准备素材只在本机跑 ffmpeg。</p>"
+        '<output id="job" hidden></output></div>'
     )
     video = (
         '<video id="clip" controls playsinline preload="metadata" '

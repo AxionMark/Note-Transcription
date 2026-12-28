@@ -87,6 +87,83 @@ header span {
   margin-left: auto;
 }
 
+.run {
+  padding: 12px 20px 0;
+  border-bottom: 1px solid var(--line);
+}
+
+.steps {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.steps button {
+  border: 1px solid var(--line);
+  background: #fff;
+  border-radius: 6px;
+  padding: 6px 12px;
+  font: inherit;
+  font-size: 14px;
+  cursor: pointer;
+}
+
+.steps button:hover:not(:disabled) {
+  border-color: var(--link);
+  color: var(--link);
+}
+
+.steps button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.steps label {
+  color: var(--muted);
+  font-size: 13px;
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.spend {
+  color: var(--muted);
+  font-size: 12px;
+  margin: 6px 0 0;
+}
+
+#job {
+  display: block;
+  margin: 10px 0;
+  border-left: 3px solid var(--line);
+  padding: 6px 12px;
+  font-size: 13px;
+}
+
+#job.done {
+  border-left-color: #15803d;
+}
+
+#job.failed {
+  border-left-color: #b91c1c;
+}
+
+#job b {
+  display: inline-block;
+  min-width: 96px;
+}
+
+#job span {
+  color: var(--muted);
+}
+
+#job ul {
+  margin: 6px 0 0;
+  padding-left: 18px;
+  color: var(--muted);
+}
+
 .split {
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);

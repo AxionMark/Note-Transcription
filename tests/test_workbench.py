@@ -35,9 +35,13 @@ class WorkbenchTest(unittest.TestCase):
         self.server = workbench.serve(self.tmp, 0)
         thread = threading.Thread(target=self.server.serve_forever, daemon=True)
         thread.start()
-        self.addCleanup(self.server.shutdown)
-        self.addCleanup(self.server.server_close)
+        self.addCleanup(self._stop)
         self.base = f"http://127.0.0.1:{self.server.server_address[1]}"
+
+    def _stop(self) -> None:
+        # 先 shutdown 再 close：反过来会让 serve_forever 卡在已关闭的套接字上刷报错
+        self.server.shutdown()
+        self.server.server_close()
 
     def materialize(
         self,
