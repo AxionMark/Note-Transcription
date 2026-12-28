@@ -227,6 +227,22 @@ class TranscribeTest(unittest.TestCase):
         chunks = plan_chunks(120.0, [], 30.0)
         self.assertTrue(all(chunk.duration <= 30.0 for chunk in chunks))
 
+    def test_distant_silence_does_not_steal_the_granularity(self):
+        # 只有一个 120 秒处的静音时，宁可切在 25 秒，也不做出一段 120 秒的片段。
+        chunks = plan_chunks(200.0, [120.0], 3600.0)
+        self.assertLessEqual(max(chunk.duration for chunk in chunks), 25.0 + 0.001)
+        self.assertEqual(chunks[-1].end, 200.0)
+
+    def test_short_tail_still_gets_a_cut(self):
+        # 真机踩到的：33 秒素材里静音都在尾巴上，旧逻辑会整段不切，时间戳等于没用。
+        chunks = plan_chunks(33.227, [30.147, 32.234], 3600.0)
+        self.assertEqual(len(chunks), 2)
+        self.assertTrue(all(chunk.duration >= 8.0 for chunk in chunks))
+
+    def test_audio_too_short_for_two_chunks_stays_whole(self):
+        chunks = plan_chunks(12.0, [6.0], 3600.0)
+        self.assertEqual([(chunk.start, chunk.end) for chunk in chunks], [(0.0, 12.0)])
+
     def test_uploads_run_concurrently(self):
         video = self.material(loud=6, quiet=2, rounds=6)
         with mock.patch("note_transcription.transcribe.MAX_WORKERS", 4):

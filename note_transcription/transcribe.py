@@ -22,6 +22,7 @@ CACHE_FILE = ".transcribe-cache.json"
 TARGET_SECONDS = 25.0
 MIN_CHUNK_SECONDS = 8.0
 TAIL_SECONDS = 2.0
+MAX_SILENCE_PULL = 10.0
 SILENCE_DB = -35.0
 SILENCE_MIN_HOLD = 0.25
 MAX_WORKERS = 4
@@ -126,7 +127,15 @@ def silence_points(audio: Path) -> list[float]:
 
 
 def _pick_cut(points: list[float], want: float, floor: float, ceiling: float) -> float:
-    inside = [point for point in points if floor <= point <= ceiling]
+    """只接受离目标点不远于 MAX_SILENCE_PULL 的静音，否则切在目标点。
+
+    放任远处的静音会把一段拉成 120 秒，粒度比掐断一句话更糟。
+    """
+    inside = [
+        point
+        for point in points
+        if floor <= point <= ceiling and abs(point - want) <= MAX_SILENCE_PULL
+    ]
     if not inside:
         return round(min(want, ceiling), 3)
     return round(min(inside, key=lambda point: abs(point - want)), 3)
@@ -141,14 +150,13 @@ def plan_chunks(duration: float, points: list[float], max_seconds: float) -> lis
     cursor = 0.0
     while True:
         ceiling = min(cursor + max_seconds, duration - TAIL_SECONDS)
-        if ceiling <= cursor + MIN_CHUNK_SECONDS:
+        # 尾段也得够长，否则这一刀不如不切：上界先被 duration - MIN_CHUNK 收住。
+        limit = min(ceiling, duration - MIN_CHUNK_SECONDS)
+        if limit <= cursor + MIN_CHUNK_SECONDS:
             chunks.append(Chunk(len(chunks) + 1, round(cursor, 3), duration))
             break
-        want = min(cursor + TARGET_SECONDS, ceiling)
-        cut = _pick_cut(points, want, cursor + MIN_CHUNK_SECONDS, ceiling)
-        if duration - cut < MIN_CHUNK_SECONDS:
-            chunks.append(Chunk(len(chunks) + 1, cursor, duration))
-            break
+        want = min(cursor + TARGET_SECONDS, limit)
+        cut = _pick_cut(points, want, cursor + MIN_CHUNK_SECONDS, limit)
         chunks.append(Chunk(len(chunks) + 1, round(cursor, 3), cut))
         cursor = cut
     return chunks

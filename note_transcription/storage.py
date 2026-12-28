@@ -15,6 +15,7 @@ SCHEMA_VERSION = 1
 DATA_DIR_ENV = "NT_DATA_DIR"
 SOURCE_FILE = "source.json"
 TRANSCRIPT_FILE = "transcript.json"
+VIDEO_SUBDIR = "videos"
 
 
 def data_dir(override: str | os.PathLike[str] | None = None) -> Path:
@@ -110,4 +111,11 @@ class Project:
 
 
 def open_project(video_path: Path, base_dir: Path) -> Project:
-    return Project(base_dir / "videos" / project_id(video_path))
+    return Project(base_dir / VIDEO_SUBDIR / project_id(video_path))
+
+
+def list_projects(base_dir: Path) -> list[Project]:
+    folder = base_dir / VIDEO_SUBDIR
+    if not folder.is_dir():
+        return []
+    return [Project(path) for path in sorted(folder.iterdir()) if (path / SOURCE_FILE).is_file()]

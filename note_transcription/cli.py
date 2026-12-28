@@ -10,6 +10,7 @@ from pathlib import Path
 
 from . import __version__
 from . import llm
+from . import workbench
 from .config import (
     LlmProvider,
     describe_key,
@@ -300,6 +301,26 @@ def cmd_note(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_serve(args: argparse.Namespace) -> int:
+    base_dir = data_dir(args.data_dir)
+    try:
+        server = workbench.serve(base_dir, args.port)
+    except workbench.WorkbenchError as exc:
+        raise UserError(str(exc)) from exc
+    port = server.server_address[1]
+    print(f"工作台已就绪  http://127.0.0.1:{port}")
+    print(f"  数据目录  {base_dir}")
+    print(f"  只读      页面不会上传任何文件，也不显示视频的绝对路径。")
+    print("  停止      Ctrl + C")
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        print("\n已停止。")
+    finally:
+        server.server_close()
+    return 0
+
+
 def format_size(num_bytes: int) -> str:
     if num_bytes < 1024:
         return f"{num_bytes} B"
@@ -379,6 +400,11 @@ def build_parser() -> argparse.ArgumentParser:
     note.add_argument("--force", action="store_true", help="已有 note.md 时仍然重写")
     note.add_argument("--dry-run", action="store_true", help="只打印将发送的内容，不联网")
     note.set_defaults(handler=cmd_note)
+
+    serve = sub.add_parser("serve", help="在本地浏览器打开工作台：视频与笔记并排，点时间戳回看")
+    serve.add_argument("--data-dir", help=DATA_DIR_HELP)
+    serve.add_argument("--port", type=int, default=8765, help="监听端口，填 0 让系统分配")
+    serve.set_defaults(handler=cmd_serve)
     return parser
 
 
