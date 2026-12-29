@@ -687,7 +687,8 @@ def _shell(title: str, body: str, lang: str = i18n.DEFAULT, nav_view: str = "not
     active[nav_view if nav_view in active else "notes"] = ' class="selected"'
     sidebar = (
         '<aside class="sidebar">'
-        f'<div class="brand"><a href="/"><strong>{escape(i18n.BRAND)}</strong></a><button type="button" class="sidebar-toggle" aria-label="收起侧栏">‹</button></div>'
+        f'<div class="brand"><a href="/"><strong>{escape(i18n.BRAND)}</strong></a>'
+        f'<button type="button" class="sidebar-toggle" aria-label="{_copy("js.sidebar_collapse", lang)}">‹</button></div>'
         f'<a class="import-link" href="/">＋ {_copy("nav.import", lang)}</a>'
         '<nav class="sidebar-nav">'
         f'<a{active["notes"]} href="/">{_copy("index.title", lang)}</a>'
