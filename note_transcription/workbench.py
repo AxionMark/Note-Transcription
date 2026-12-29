@@ -502,25 +502,37 @@ def index_html(base_dir: Path, lang: str = i18n.DEFAULT, view: str = "notes") ->
         if rows
         else f'<p class="empty">{_copy("index.empty", lang)}</p>'
     )
-    drop = (
-        '<dialog id="importer"><button type="button" id="import-close" class="dialog-close">×</button>'
-        '<h2>' + _copy("index.drop", lang) + '</h2>'
-        '<section class="drop" id="drop" tabindex="0" role="button">'
-        f'<b>{_copy("index.drop", lang)}</b>'
-        f'<span>{_copy("index.drop_note", lang)}</span>'
-        '<input type="file" id="pick" accept="video/*,audio/*,.mkv,.ts">'
-        '</section><output id="up" hidden></output></dialog>'
-    )
     return _shell(
         _copy("title.index", lang),
         f'<main class="index"><div class="index-top">'
         f'<button type="button" class="sidebar-open" aria-controls="sidebar" aria-expanded="false" aria-label="{_copy("js.sidebar_expand", lang)}">☰</button>'
         f'<h1>{_copy("index.title", lang)}</h1>'
-        f"{_lang_link(lang)}{_desk_quit(lang)}</div>{_desk_banner(lang)}{drop}{body}</main>",
+        f"{_lang_link(lang)}{_desk_quit(lang)}</div>{_desk_banner(lang)}{body}</main>",
         lang,
         nav_view=view,
         body_class="index-page",
         base_dir=base_dir,
+    )
+
+
+def import_dialog_html(lang: str) -> str:
+    formats = ", ".join(suffix.lstrip(".").upper() for suffix in sorted(UPLOAD_SUFFIXES))
+    accept = ",".join(sorted(UPLOAD_SUFFIXES))
+    close_label = _copy("import.close", lang)
+    mb = MAX_UPLOAD // 1024 // 1024
+    return (
+        '<dialog id="importer" aria-labelledby="import-title">'
+        f'<button type="button" id="import-close" class="dialog-close" aria-label="{close_label}" title="{close_label}">×</button>'
+        f'<h2 id="import-title">{_copy("nav.import", lang)}</h2>'
+        '<section class="drop" id="drop" tabindex="0" role="button">'
+        f'<b>{_copy("index.drop", lang)}</b>'
+        f'<span>{_copy("import.choose_hint", lang)}</span>'
+        f'<input type="file" id="pick" accept="{accept}" aria-label="{_copy("nav.import", lang)}">'
+        '</section><output id="up" role="status" aria-live="polite" hidden></output>'
+        f'<p class="import-note" id="import-formats">{_copy("import.formats", lang, formats=formats, mb=mb)}</p>'
+        f'<p class="import-note">{_copy("index.drop_note", lang)}</p>'
+        f'<p class="import-note">{_copy("import.cloud_note", lang)}</p>'
+        '</dialog>'
     )
 
 
@@ -930,6 +942,6 @@ def _shell(
         '<meta name="viewport" content="width=device-width,initial-scale=1">'
         f"<title>{escape(title)}</title><link rel=\"stylesheet\" href=\"/static/style.css\">"
         f'</head><body class="{escape(body_class)}">{sidebar}<div class="sidebar-shade" aria-hidden="true"></div>'
-        f'<div class="app-main">{body}</div><script>window.NT={boot};</script>'
+        f'<div class="app-main">{body}</div>{import_dialog_html(chosen)}<script>window.NT={boot};</script>'
         '<script src="/static/app.js"></script></body></html>'
     )

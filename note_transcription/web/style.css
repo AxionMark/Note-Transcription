@@ -316,7 +316,34 @@ dialog {
 }
 
 dialog::backdrop { background: #11182766; }
-.dialog-close { float: right; font-size: 22px; cursor: pointer; }
+.dialog-close {
+  float: right;
+  width: 30px;
+  height: 30px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: #fff;
+  color: var(--muted);
+  font-size: 20px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.dialog-close:hover {
+  border-color: var(--link);
+  color: var(--ink);
+}
+
+.import-note {
+  margin: 8px 0 0;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.6;
+}
+
+#import-formats {
+  color: var(--ink);
+}
 .rich-editor { min-height: 56vh; border: 1px solid var(--line); border-radius: 8px; padding: 12px; background: #fff; }
 .rich-editor:focus { outline: 2px solid var(--link); outline-offset: 1px; }
 
@@ -423,12 +450,14 @@ code {
 
 .drop {
   display: grid;
-  gap: 4px;
-  margin-bottom: 20px;
+  gap: 6px;
+  justify-items: center;
+  margin-bottom: 12px;
   border: 1px dashed var(--line);
   border-radius: 10px;
-  padding: 22px 16px;
+  padding: 24px 16px;
   background: var(--wash);
+  text-align: center;
   cursor: pointer;
 }
 
@@ -454,9 +483,10 @@ code {
 
 #up {
   display: block;
-  margin: -8px 0 18px;
+  margin: 8px 0 4px;
   color: var(--muted);
   font-size: 13px;
+  overflow-wrap: anywhere;
 }
 
 #up.failed {

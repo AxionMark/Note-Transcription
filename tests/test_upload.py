@@ -10,7 +10,7 @@ import urllib.parse
 import urllib.request
 from pathlib import Path
 
-from note_transcription import workbench
+from note_transcription import i18n, workbench
 from note_transcription.storage import UPLOAD_SUBDIR, project_id
 from tests.test_jobs import JobTest
 
@@ -143,3 +143,43 @@ class WireTest(UploadTest):
         self.assertIn('id="history-query"', body)
         self.assertIn('data-name="', body)
         self.assertIn("只在本机转码", body)
+
+
+class ProjectImportDialogTest(UploadTest):
+    def test_dialog_is_on_both_pages_once_in_zh_and_en_with_formats_and_cloud_note(self):
+        pid = next((self.tmp / "videos").iterdir()).name
+        formats = ", ".join(suffix.lstrip(".").upper() for suffix in sorted(workbench.UPLOAD_SUFFIXES))
+        mb = workbench.MAX_UPLOAD // 1024 // 1024
+        for path in ("/", f"/p/{pid}"):
+            for lang in ("zh", "en"):
+                with self.subTest(path=path, lang=lang):
+                    status, body = self.request(path, headers={"Cookie": f"{i18n.COOKIE}={lang}"})
+                    self.assertEqual(status, 200)
+                    for marker in ('id="importer"', 'id="drop"', 'id="pick"', 'class="import-link"'):
+                        self.assertEqual(body.count(marker), 1, f"{path} 上 {marker} 应恰好出现一次")
+                    self.assertIn(i18n.t("index.drop", lang), body)
+                    self.assertIn(i18n.t("index.drop_note", lang), body)
+                    self.assertIn(i18n.t("import.choose_hint", lang), body)
+                    self.assertIn(i18n.t("import.formats", lang, formats=formats, mb=mb), body)
+                    self.assertIn(i18n.t("import.cloud_note", lang), body)
+                    self.assertIn(f'aria-label="{i18n.t("import.close", lang)}"', body)
+                    for suffix in workbench.UPLOAD_SUFFIXES:
+                        self.assertIn(suffix, body.split('id="pick"', 1)[1].split(">", 1)[0])
+
+    def test_upload_from_project_prepares_locally_and_target_page_opens_without_cloud_step(self):
+        status, text = self.upload("从项目页.mp4", self.video.read_bytes())
+        self.assertEqual(status, 200, text)
+        data = json.loads(text)
+        snap = self.wait(data["job"])
+        self.assertEqual(snap["status"], "done", snap["log"])
+        self.assertEqual(snap["step"], "import → prepare")
+
+        root = self.tmp / "videos" / data["project"]
+        self.assertTrue((root / "playback.mp4").is_file())
+        self.assertFalse((root / "transcript.json").exists(), "导入后不应自动发起云端转写")
+        self.assertFalse((root / "note.md").exists(), "导入后不应自动生成笔记")
+
+        status, page = self.request(f"/p/{data['project']}")
+        self.assertEqual(status, 200)
+        self.assertIn(f'/media/{data["project"]}/playback.mp4', page)
+        self.assertIn('id="importer"', page)

@@ -482,21 +482,55 @@ function showNoteError(message) {
   box.textContent = message;
 }
 
-// 首页：拖进来一个视频 → 上传 → 导入 + 转码 → 打开笔记页
+// 导入弹窗（首页与项目页共用）：拖入/选择 → 上传 → 本机导入+转码 → 打开新项目
 const drop = document.getElementById("drop");
 const pick = document.getElementById("pick");
 const up = document.getElementById("up");
 const importer = document.getElementById("importer");
 const importOpen = document.querySelector(".import-link");
 const importClose = document.getElementById("import-close");
+let importSession = 0;
+let importBusy = false;
+let activeUpload = null;
+let importReturnFocus = null;
 
 if (importer && importOpen) {
   importOpen.addEventListener("click", (event) => {
+    if (event.defaultPrevented || event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
     event.preventDefault();
-    closeDrawer();
+    importReturnFocus = importOpen;
+    importSession += 1;
+    importBusy = false;
+    activeUpload = null;
+    pick.value = "";
+    up.hidden = true;
+    up.textContent = "";
+    up.className = "";
+    if (clip) clip.pause();
     importer.showModal();
+    drop?.focus({ preventScroll: true });
   });
   if (importClose) importClose.addEventListener("click", () => importer.close());
+  importer.addEventListener("keydown", (event) => {
+    if (event.key === "Escape") {
+      event.preventDefault();
+      event.stopPropagation();
+      importer.close();
+    }
+  });
+  importer.addEventListener("close", () => {
+    importSession += 1;
+    importBusy = false;
+    if (activeUpload) {
+      activeUpload.abort();
+      activeUpload = null;
+    }
+    drop?.classList.remove("over");
+    if (pick) pick.value = "";
+    const fallback = narrowSidebar.matches ? sidebarOpen : sidebarToggle;
+    const target = importReturnFocus && importReturnFocus.getClientRects().length ? importReturnFocus : fallback;
+    target?.focus({ preventScroll: true });
+  });
 }
 
 const sidebar = document.querySelector(".sidebar");
@@ -550,7 +584,7 @@ if (sidebar) {
     updateSidebar();
   });
   sidebar.querySelectorAll("a").forEach((link) => link.addEventListener("click", () => {
-    if (narrowSidebar.matches) closeDrawer(false);
+    if (narrowSidebar.matches && !link.classList.contains("import-link")) closeDrawer(false);
   }));
   document.addEventListener("keydown", (event) => {
     if (!document.body.classList.contains("sidebar-drawer-open")) return;
@@ -582,62 +616,125 @@ if (drop && pick && up) {
   drop.addEventListener("drop", (event) => {
     event.preventDefault();
     drop.classList.remove("over");
-    const file = event.dataTransfer.files[0];
+    const file = event.dataTransfer && event.dataTransfer.files[0];
     if (file) send(file);
   });
-  drop.addEventListener("click", () => pick.click());
+  drop.addEventListener("click", (event) => {
+    if (event.target !== pick) pick.click();
+  });
   drop.addEventListener("keydown", (event) => {
-    if (event.key === "Enter" || event.key === " ") pick.click();
+    if (event.key === "Enter" || event.key === " ") {
+      event.preventDefault();
+      pick.click();
+    }
   });
   pick.addEventListener("change", () => {
-    if (pick.files[0]) send(pick.files[0]);
+    const file = pick.files[0];
+    pick.value = "";
+    if (file) send(file);
   });
 }
 
 function send(file) {
+  if (!importer || !importer.open || importBusy) return;
+  importBusy = true;
+  const session = importSession;
   up.hidden = false;
   up.className = "";
   const xhr = new XMLHttpRequest();
+  activeUpload = xhr;
   xhr.open("POST", "/upload");
   xhr.setRequestHeader("X-File-Name", encodeURIComponent(file.name));
   xhr.upload.onprogress = (event) => {
+    if (session !== importSession) return;
     if (event.lengthComputable) say(t("js.uploading", {pct: Math.round((event.loaded / event.total) * 100)}));
   };
   xhr.onload = () => {
+    if (session !== importSession) return;
+    activeUpload = null;
     const note = xhr.responseText || t("js.upload_failed");
-    if (xhr.status !== 200) return say(note, true);
+    if (xhr.status !== 200) {
+      importBusy = false;
+      return say(note, true);
+    }
     let data;
     try {
       data = JSON.parse(note);
     } catch (error) {
+      importBusy = false;
       return say(t("js.not_json"), true);
     }
-    watch(data);
+    watch(data, session);
   };
-  xhr.onerror = () => say(t("js.upload_cut"), true);
+  xhr.onerror = () => {
+    if (session !== importSession) return;
+    activeUpload = null;
+    importBusy = false;
+    say(t("js.upload_cut"), true);
+  };
+  xhr.onabort = () => {
+    if (session !== importSession) return;
+    activeUpload = null;
+    importBusy = false;
+  };
   xhr.send(file);
 }
 
-async function watch(data) {
+async function watch(data, session) {
   say(t("js.importing", {name: data.name}));
   for (;;) {
-    const reply = await fetch(`/job/${data.job}`);
+    if (session !== importSession || !importer.open) return;
+    const reply = await fetch(`/job/${data.job}`).catch(() => null);
+    if (session !== importSession || !importer.open) return;
+    if (!reply) {
+      importBusy = false;
+      return say(t("js.no_response"), true);
+    }
     const snap = reply.ok ? await reply.json().catch(() => null) : null;
-    if (!snap) return;
+    if (!snap) {
+      importBusy = false;
+      return say(t("js.job_gone"), true);
+    }
     if (snap.status === "done") {
+      if (session !== importSession || !importer.open) return;
+      importBusy = false;
       say(t("js.opening"));
-      location.href = `/p/${data.project}`;
+      await openImportedProject(data.project);
       return;
     }
-    if (snap.status === "failed") return say(snap.detail || t("js.import_failed"), true);
+    if (snap.status === "failed") {
+      importBusy = false;
+      return say(snap.detail || t("js.import_failed"), true);
+    }
     say(snap.detail || t("js.transcoding"));
     await new Promise((done) => setTimeout(done, 700));
   }
 }
 
+async function openImportedProject(targetPid) {
+  const targetUrl = `/p/${targetPid}`;
+  if (id === targetPid) {
+    importer.close();
+    return;
+  }
+  if (id && hasUnsavedChanges()) {
+    say(t("js.import_saving_draft"));
+    const saved = await persistDraft();
+    if (!importer.open) return;
+    if (!saved.ok) {
+      const message = t("js.import_save_failed", {error: saved.error});
+      if (importer.open) say(message, true);
+      showNoteError(message);
+      return;
+    }
+  }
+  location.href = targetUrl;
+}
+
 function say(message, failed) {
   up.textContent = message;
   up.className = failed ? "failed" : "";
+  up.setAttribute("role", failed ? "alert" : "status");
 }
 
 // 侧栏历史：搜索过滤、键盘选择与未保存修改离开确认（工单 #17）
@@ -883,26 +980,30 @@ function wrapSelection(mark) {
   editor.focus();
 }
 
-async function save() {
-  saveButton.disabled = true;
-  const errorBox = document.getElementById("note-error");
-  if (errorBox) errorBox.hidden = true;
+async function persistDraft() {
   if (richEditor && !richEditor.hidden) editor.value = htmlToMarkdown(richEditor);
   const reply = await fetch(`/save/${id}`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ text: editor.value }),
   }).catch(() => null);
-  if (!reply) {
-    saveButton.disabled = false;
-    return showNoteError(`${t("js.not_saved")}：${t("js.no_response")}`);
-  }
+  if (!reply) return { ok: false, error: `${t("js.not_saved")}：${t("js.no_response")}` };
   const raw = await reply.text();
-  if (!reply.ok) {
-    saveButton.disabled = false;
-    return showNoteError(`${t("js.not_saved")}：${raw.slice(0, 200)}`);
-  }
+  if (!reply.ok) return { ok: false, error: `${t("js.not_saved")}：${raw.slice(0, 200)}` };
   editor.dataset.saved = editor.value;
+  draftBaseline = richEditor && !richEditor.hidden ? richEditor.innerHTML : editor.value;
+  return { ok: true };
+}
+
+async function save() {
+  saveButton.disabled = true;
+  const errorBox = document.getElementById("note-error");
+  if (errorBox) errorBox.hidden = true;
+  const result = await persistDraft();
+  if (!result.ok) {
+    saveButton.disabled = false;
+    return showNoteError(result.error);
+  }
   location.reload();
 }
 

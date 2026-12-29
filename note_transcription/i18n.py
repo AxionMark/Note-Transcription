@@ -23,9 +23,22 @@ COPY: dict[str, tuple[str, str]] = {
     ),
     "index.drop": ("把视频拖到这里", "Drop a video here"),
     "index.drop_note": (
-        "只在本机转码与切片，不会传到任何远端。",
-        "Transcoding and slicing run on this machine; this step sends nothing anywhere.",
+        "只在本机转码，导入和转码这一步不会把原始视频传到远端。",
+        "Transcoding runs locally on this machine; the import and transcode step does not send your original video anywhere.",
     ),
+    "import.choose_hint": (
+        "或点击选择文件（键盘 Enter / 空格也可选择）",
+        "or click to choose a file (keyboard Enter / Space also work)",
+    ),
+    "import.formats": (
+        "支持格式：{formats}（单个不超过 {mb} MB）",
+        "Supported formats: {formats} (up to {mb} MB per file)",
+    ),
+    "import.cloud_note": (
+        "选择或拖入后会自动在本机完成导入与转码，再打开新项目。之后的「转写」和「生成笔记」才会把音频切片或文本发送到你配置的云服务，可能产生费用；导入本身不会发起这些付费步骤。",
+        "Choosing or dropping a file imports and transcodes it on this machine, then opens the new project. Only the later Transcribe and Generate note steps send audio chunks or text to your configured cloud service (which may incur charges); importing never starts those paid steps.",
+    ),
+    "import.close": ("关闭导入弹窗", "Close import dialog"),
     "nav.label": ("导航", "Navigation"),
     "nav.recent": ("最近打开", "Recently opened"),
     "nav.videos": ("全部视频", "All videos"),
@@ -545,6 +558,11 @@ COPY: dict[str, tuple[str, str]] = {
     "js.opening": ("好了，正在打开笔记页…", "Done — opening the note…"),
     "js.import_failed": ("导入或转码失败了。", "Importing or transcoding failed."),
     "js.transcoding": ("转码中…", "Transcoding…"),
+    "js.import_saving_draft": ("正在先保存当前笔记草稿…", "Saving your current note draft first…"),
+    "js.import_save_failed": (
+        "新项目已导入到本地，但当前笔记的草稿保存失败，已留在本页没有跳转。请关闭此弹窗后检查或重新保存草稿：{error}",
+        "The new video was imported locally, but saving your current draft failed, so we stayed on this note. Close this dialog to review or save your draft again: {error}",
+    ),
     "js.not_saved": ("没存上", "Not saved"),
     "js.no_response": ("本地服务没响应。", "The local server did not answer."),
     "js.language_state_failed": (
