@@ -323,6 +323,15 @@ class SentenceJumpTest(WorkbenchTest):
         self.assertIn(".note > #view", css)
         self.assertIn("overflow: auto", css)
 
+    def test_navigation_opener_is_labelled_on_the_library_and_reader_in_both_languages(self):
+        for lang, label in (("zh", "展开侧栏"), ("en", "Expand sidebar")):
+            for path in ("/", f"/p/{PROJECT}"):
+                with self.subTest(lang=lang, path=path):
+                    body = self.get(path, {"Cookie": f"nt-lang={lang}"})[2].decode("utf-8")
+                    self.assertIn('aria-controls="sidebar" aria-expanded="false"', body)
+                    self.assertIn(f'aria-label="{label}"', body)
+                    self.assertIn('id="sidebar"', body)
+
     def test_sentence_stamps_become_jump_targets(self):
         self.materialize(transcript=SENTENCE_SEGMENTS, note=SENTENCE_NOTE)
         body = self.text(f"/p/{PROJECT}")

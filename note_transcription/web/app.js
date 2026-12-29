@@ -282,24 +282,81 @@ const importClose = document.getElementById("import-close");
 if (importer && importOpen) {
   importOpen.addEventListener("click", (event) => {
     event.preventDefault();
+    closeDrawer();
     importer.showModal();
   });
   if (importClose) importClose.addEventListener("click", () => importer.close());
 }
 
+const sidebar = document.querySelector(".sidebar");
 const sidebarToggle = document.querySelector(".sidebar-toggle");
-if (sidebarToggle) {
-  const updateSidebarToggle = (closed) => {
-    sidebarToggle.setAttribute("aria-label", t(closed ? "js.sidebar_expand" : "js.sidebar_collapse"));
-    sidebarToggle.textContent = closed ? "›" : "‹";
-  };
-  const collapsed = localStorage.getItem("nt-sidebar") === "closed";
-  document.body.classList.toggle("sidebar-collapsed", collapsed);
-  updateSidebarToggle(collapsed);
+const sidebarOpen = document.querySelector(".sidebar-open");
+const sidebarShade = document.querySelector(".sidebar-shade");
+const appMain = document.querySelector(".app-main");
+const narrowSidebar = window.matchMedia("(max-width: 1100px)");
+let drawerReturnFocus = null;
+
+function updateSidebar() {
+  const open = document.body.classList.contains("sidebar-drawer-open");
+  const closed = !narrowSidebar.matches && localStorage.getItem("nt-sidebar") === "closed";
+  document.body.classList.toggle("sidebar-collapsed", closed);
+  sidebar.inert = narrowSidebar.matches && !open;
+  appMain.inert = open;
+  sidebarToggle.setAttribute("aria-label", t(closed ? "js.sidebar_expand" : "js.sidebar_collapse"));
+  sidebarToggle.textContent = closed ? "›" : "‹";
+  sidebarOpen.setAttribute("aria-expanded", String(open));
+  if (open) {
+    sidebar.setAttribute("role", "dialog");
+    sidebar.setAttribute("aria-modal", "true");
+  } else {
+    sidebar.removeAttribute("role");
+    sidebar.removeAttribute("aria-modal");
+  }
+}
+
+function closeDrawer(restoreFocus = true) {
+  document.body.classList.remove("sidebar-drawer-open");
+  updateSidebar();
+  if (restoreFocus && drawerReturnFocus?.isConnected) drawerReturnFocus.focus({preventScroll: true});
+  drawerReturnFocus = null;
+}
+
+function openDrawer() {
+  if (!narrowSidebar.matches) return;
+  drawerReturnFocus = document.activeElement;
+  document.body.classList.add("sidebar-drawer-open");
+  updateSidebar();
+  sidebarToggle.focus({preventScroll: true});
+}
+
+if (sidebar) {
+  updateSidebar();
+  sidebarOpen.addEventListener("click", openDrawer);
+  sidebarShade.addEventListener("click", () => closeDrawer());
   sidebarToggle.addEventListener("click", () => {
-    const closed = document.body.classList.toggle("sidebar-collapsed");
-    localStorage.setItem("nt-sidebar", closed ? "closed" : "open");
-    updateSidebarToggle(closed);
+    if (narrowSidebar.matches) return closeDrawer();
+    localStorage.setItem("nt-sidebar", document.body.classList.contains("sidebar-collapsed") ? "open" : "closed");
+    updateSidebar();
+  });
+  sidebar.querySelectorAll("a").forEach((link) => link.addEventListener("click", () => {
+    if (narrowSidebar.matches) closeDrawer(false);
+  }));
+  document.addEventListener("keydown", (event) => {
+    if (!document.body.classList.contains("sidebar-drawer-open")) return;
+    if (event.key === "Escape") {
+      event.preventDefault();
+      closeDrawer();
+    } else if (event.key === "Tab") {
+      const items = [...sidebar.querySelectorAll("a[href], button")];
+      const next = items.indexOf(document.activeElement) + (event.shiftKey ? -1 : 1);
+      event.preventDefault();
+      items[(next + items.length) % items.length].focus();
+    }
+  });
+  narrowSidebar.addEventListener("change", () => {
+    const moveFocus = document.body.classList.contains("sidebar-drawer-open") || sidebar.contains(document.activeElement);
+    closeDrawer(false);
+    if (moveFocus) (narrowSidebar.matches ? sidebarOpen : sidebarToggle).focus({preventScroll: true});
   });
 }
 

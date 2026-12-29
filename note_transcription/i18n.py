@@ -26,6 +26,7 @@ COPY: dict[str, tuple[str, str]] = {
         "只在本机转码与切片，不会传到任何远端。",
         "Transcoding and slicing run on this machine; this step sends nothing anywhere.",
     ),
+    "nav.label": ("导航", "Navigation"),
     "nav.recent": ("最近打开", "Recently opened"),
     "nav.videos": ("全部视频", "All videos"),
     "nav.settings": ("设置", "Settings"),

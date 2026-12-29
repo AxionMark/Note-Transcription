@@ -454,7 +454,9 @@ def index_html(base_dir: Path, lang: str = i18n.DEFAULT, view: str = "notes") ->
     )
     return _shell(
         _copy("title.index", lang),
-        f'<main class="index"><div class="index-top"><h1>{_copy("index.title", lang)}</h1>'
+        f'<main class="index"><div class="index-top">'
+        f'<button type="button" class="sidebar-open" aria-controls="sidebar" aria-expanded="false" aria-label="{_copy("js.sidebar_expand", lang)}">☰</button>'
+        f'<h1>{_copy("index.title", lang)}</h1>'
         f"{_lang_link(lang)}{_desk_quit(lang)}</div>{_desk_banner(lang)}{drop}"
         f'<input id="history-query" type="search" placeholder="{_copy("index.search", lang)}" autocomplete="off">'
         f'<div id="history-empty" class="empty" hidden>{_copy("index.empty", lang)}</div>{body}</main>',
@@ -494,7 +496,8 @@ def page_html(project: Project, lang: str = i18n.DEFAULT) -> str:
     else:
         note = f'<p class="empty">{_copy("project.empty_transcript", lang)}</p>'
     head = (
-        f'<header><a href="/">{_copy("index.title", lang)}</a><i>/</i><b>{escape(summary["name"])}</b>'
+        f'<header><button type="button" class="sidebar-open" aria-controls="sidebar" aria-expanded="false" aria-label="{_copy("js.sidebar_expand", lang)}">☰</button>'
+        f'<a href="/">{_copy("index.title", lang)}</a><i>/</i><b>{escape(summary["name"])}</b>'
         f'<span>{summary["duration_text"]}</span>{header_export}{_lang_link(lang)}</header>'
         '<div class="run"><div class="steps">'
         f'<button data-step="prepare">{_copy("step.prepare", lang)}</button>'
@@ -702,7 +705,7 @@ def _shell(
     active = {"notes": "", "recent": "", "all": ""}
     active[nav_view if nav_view in active else "notes"] = ' class="selected"'
     sidebar = (
-        '<aside class="sidebar">'
+        f'<aside class="sidebar" id="sidebar" aria-label="{_copy("nav.label", lang)}">'
         f'<div class="brand"><a href="/"><strong>{escape(i18n.BRAND)}</strong></a>'
         f'<button type="button" class="sidebar-toggle" aria-label="{_copy("js.sidebar_collapse", lang)}">‹</button></div>'
         f'<a class="import-link" href="/">＋ {_copy("nav.import", lang)}</a>'
@@ -717,6 +720,7 @@ def _shell(
         f'<!doctype html><html lang="{ATTRS[chosen]}"><head><meta charset="utf-8">'
         '<meta name="viewport" content="width=device-width,initial-scale=1">'
         f"<title>{escape(title)}</title><link rel=\"stylesheet\" href=\"/static/style.css\">"
-        f'</head><body class="{escape(body_class)}">{sidebar}<div class="app-main">{body}</div><script>window.NT={boot};</script>'
+        f'</head><body class="{escape(body_class)}">{sidebar}<div class="sidebar-shade" aria-hidden="true"></div>'
+        f'<div class="app-main">{body}</div><script>window.NT={boot};</script>'
         '<script src="/static/app.js"></script></body></html>'
     )
