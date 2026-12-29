@@ -43,10 +43,28 @@ function historyList(){
  if(!nav.children.length)nav.textContent='没有匹配的笔记'
 }
 query.oninput=historyList
+const settingsPage=$('#settings'),defaultLanguage=$('#settingsSubtitleLanguage')
+const languageKey='frame-subtitle-language-default'
+defaultLanguage.innerHTML=subtitleLanguage.innerHTML
+try{defaultLanguage.value=localStorage.getItem(languageKey)}catch{}
+if(!defaultLanguage.value)defaultLanguage.value='en'
+let savedLanguage=defaultLanguage.value
+function showSettings(open){
+ document.body.classList.remove('drawer')
+ $('main').hidden=$('aside').hidden=open
+ settingsPage.hidden=!open
+ if(open){
+  pause()
+  $('#closeSubtitleMenu').click()
+  $('#backToNote').focus()
+ }else{
+  $(innerWidth<=1100?'#open':'#settingsButton').focus()
+ }
+}
 function select(s){
  pause();current=s;position=s===samples.find(x=>!x.temp)?262:0;last=-1
  originalSubtitleToggle.checked=false;translatedSubtitleToggle.checked=false
- subtitle.hidden=true;subtitleLanguage.value=localStorage.getItem('frame-subtitle-language-default')||'en'
+ subtitle.hidden=true;subtitleLanguage.value=savedLanguage
  document.body.classList.remove('drawer','focused');$('#focus').innerHTML=icon('expand')
  $('#name').textContent=s.title;historyList()
  video.hidden=!s.url;frame.hidden=!!s.url
@@ -164,12 +182,19 @@ originalSubtitleToggle.onchange=()=>{
  if(!originalSubtitleToggle.checked)translatedSubtitleToggle.checked=false
  renderSubtitle(last)
 }
-subtitleLanguage.value=localStorage.getItem('frame-subtitle-language-default')||'en'
 subtitleLanguage.onchange=()=>{renderSubtitle(last)}
-$('#saveSubtitleDefault').onclick=()=>{
- localStorage.setItem('frame-subtitle-language-default',subtitleLanguage.value)
+function saveLanguage(language){
+ try{localStorage.setItem(languageKey,language)}catch{
+  defaultLanguage.value=savedLanguage
+  notify('无法保存，请检查浏览器存储权限')
+  return
+ }
+ savedLanguage=defaultLanguage.value=subtitleLanguage.value=language
+ renderSubtitle(last)
  notify('已更新默认翻译语言')
 }
+defaultLanguage.onchange=()=>saveLanguage(defaultLanguage.value)
+$('#saveSubtitleDefault').onclick=()=>saveLanguage(subtitleLanguage.value)
 translatedSubtitleToggle.onchange=()=>{
  if(!translatedSubtitleToggle.checked){renderSubtitle(last);return}
  translatedSubtitleToggle.checked=false
@@ -207,7 +232,7 @@ function tab(show){
 const key=()=> 'frame-demo-v1:'+current.title
 function saved(ok=true){$('#status').innerHTML=icon('check-check')+(ok?(current.temp?'仅本次保存':'已在本地保存'):'保存失败，请导出')}
 function syncTitle(){
- const title=$("h1").textContent.trim()||current.title
+ const title=$("article h1").textContent.trim()||current.title
  if(current.label===title)return
  current.label=title;$("#name").textContent=title;historyList()
 }
@@ -222,7 +247,7 @@ function renderNote(){
  all('.stamp').forEach(b=>b.onclick=()=>seek(+b.dataset.time))
  let edits
  try{edits=current.temp?current.edits:JSON.parse(localStorage.getItem(key()));saved()}catch{saved(false)}
- all('h1,.summary div,h2 span,article p,li').forEach((el,i)=>{
+ article.querySelectorAll('h1,.summary div,h2 span,p,li').forEach((el,i)=>{
   el.contentEditable=true
   if(edits?.[i]!=null){
    const doc=new DOMParser().parseFromString(edits[i],'text/html')
@@ -308,6 +333,10 @@ function generate(url,title='山谷晨光摄影练习',duration=1488){
  },150)
 }
 document.onkeydown=e=>{
+ if(!settingsPage.hidden){
+  if(e.key==='Escape')showSettings(false)
+  return
+ }
  if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='k'&&!$('dialog[open]')){
   e.preventDefault()
   if(!$('aside').offsetWidth)sidebar()

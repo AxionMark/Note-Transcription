@@ -7,6 +7,7 @@
 <button class="primary" onclick="openImport()"><i data-i="plus"></i>导入视频</button>
 <label class="search"><i data-i="search"></i><input type="search" id="query" aria-label="搜索笔记" placeholder="搜索笔记"><kbd>Ctrl K</kbd></label>
 <nav></nav>
+<button class="about" id="settingsButton" onclick="showSettings(true)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19 13.5a7.6 7.6 0 0 0 0-3l2-1.5-2-3.5-2.4 1a8 8 0 0 0-2.6-1.5L13.5 2h-4L9 5a8 8 0 0 0-2.6 1.5l-2.4-1-2 3.5 2 1.5a7.6 7.6 0 0 0 0 3l-2 1.5 2 3.5 2.4-1A8 8 0 0 0 9 19l.5 3h4l.5-3a8 8 0 0 0 2.6-1.5l2.4 1 2-3.5z"/></svg>设置</button>
 <button class="about" onclick="help.showModal()"><i data-i="info"></i>演示说明</button>
 </aside>
 <div id="shade" onclick="sidebar()"></div>
@@ -24,7 +25,7 @@
 <div class="subtitle-menu-head"><strong>字幕与视频设置</strong><button id="closeSubtitleMenu" aria-label="关闭设置">×</button></div>
 <label class="subtitle-option"><span>显示原文字幕</span><input id="originalSubtitleToggle" type="checkbox"></label>
 <label class="subtitle-option"><span>双语字幕</span><input id="translatedSubtitleToggle" type="checkbox"></label>
-<label class="subtitle-language">默认翻译语言<select id="subtitleLanguage"><option value="en">英语</option><option value="ja">日语</option><option value="ko">韩语</option><option value="zh">简体中文</option></select></label>
+<label class="subtitle-language">当前翻译语言<select id="subtitleLanguage"><option value="en">英语</option><option value="ja">日语</option><option value="ko">韩语</option><option value="zh">简体中文</option></select></label>
 <button id="saveSubtitleDefault" class="subtitle-default">将当前语言设为默认</button><p class="subtitle-hint">切换视频后回到默认语言。</p>
 </section>
 </div>
@@ -41,6 +42,16 @@
 <button title="复制 Markdown" data-i="copy" onclick="copyNote()"></button><button title="专注模式" id="focus" data-i="expand" onclick="focusNote()"></button></div>
 <article></article><div id="outline" hidden></div>
 </section>
+</div>
+</main>
+<main id="settings" hidden>
+<header><button id="backToNote" onclick="showSettings(false)"><i data-i="arrow-left"></i>返回笔记</button></header>
+<div class="preferences">
+<h1>设置</h1>
+<h2><i data-i="video"></i>播放与字幕</h2>
+<label for="settingsSubtitleLanguage">默认翻译语言<select id="settingsSubtitleLanguage"></select></label>
+<p>开启双语字幕时使用此语言。你可以在播放器的 CC 菜单里临时切换，打开其他视频时会恢复默认值。</p>
+<small><i data-i="check-check"></i>自动保存在此浏览器中</small>
 </div>
 </main>
 <dialog id="importer"><button data-i="x" title="关闭" onclick="importer.close()"></button><h2>导入视频</h2>
