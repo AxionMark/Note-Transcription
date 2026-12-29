@@ -49,10 +49,23 @@ if (query) query.addEventListener("input", () => render(query.value));
 if (historyQuery) historyQuery.addEventListener("input", () => filterHistory(historyQuery.value));
 document.addEventListener("keydown", (event) => {
   if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "k") {
+    if (document.querySelector("dialog[open]")) return;
     event.preventDefault();
-    (historyQuery || query)?.focus();
+    openHistorySearch();
   }
 });
+
+function openHistorySearch() {
+  if (!historyQuery) return;
+  if (narrowSidebar.matches) {
+    if (!document.body.classList.contains("sidebar-drawer-open")) openDrawer();
+  } else if (document.body.classList.contains("sidebar-collapsed")) {
+    localStorage.setItem("nt-sidebar", "open");
+    updateSidebar();
+  }
+  historyQuery.focus({ preventScroll: true });
+  historyQuery.select();
+}
 if (followButton) followButton.addEventListener("click", toggleFollow);
 if (speedButton) speedButton.addEventListener("click", toggleSpeed);
 if (muteButton) muteButton.addEventListener("click", toggleMute);
@@ -521,7 +534,7 @@ function closeDrawer(restoreFocus = true) {
 
 function openDrawer() {
   if (!narrowSidebar.matches) return;
-  drawerReturnFocus = document.activeElement;
+  drawerReturnFocus = document.activeElement && document.activeElement !== document.body ? document.activeElement : sidebarOpen;
   document.body.classList.add("sidebar-drawer-open");
   updateSidebar();
   sidebarToggle.focus({preventScroll: true});
@@ -541,11 +554,13 @@ if (sidebar) {
   }));
   document.addEventListener("keydown", (event) => {
     if (!document.body.classList.contains("sidebar-drawer-open")) return;
+    if (document.querySelector("dialog[open]")) return;
     if (event.key === "Escape") {
       event.preventDefault();
       closeDrawer();
     } else if (event.key === "Tab") {
-      const items = [...sidebar.querySelectorAll("a[href], button")];
+      const items = [...sidebar.querySelectorAll("a[href], button, input")].filter((el) => el.getClientRects().length > 0);
+      if (!items.length) return;
       const next = items.indexOf(document.activeElement) + (event.shiftKey ? -1 : 1);
       event.preventDefault();
       items[(next + items.length) % items.length].focus();
@@ -625,17 +640,106 @@ function say(message, failed) {
   up.className = failed ? "failed" : "";
 }
 
+// 侧栏历史：搜索过滤、键盘选择与未保存修改离开确认（工单 #17）
+const sidebarHistory = document.querySelector(".history-nav");
+const leaveDialog = document.getElementById("leave-dialog");
+let pendingLeaveHref = "";
+let leaveDrawerWasOpen = false;
+let draftBaseline = "";
+
 function filterHistory(term) {
+  if (!sidebarHistory) return;
   const needle = (term || "").trim().toLowerCase();
-  const rows = Array.from(document.querySelectorAll(".list li[data-name]"));
   let visible = 0;
-  rows.forEach((row) => {
-    const show = !needle || row.textContent.toLowerCase().includes(needle);
-    row.hidden = !show;
-    if (show) visible += 1;
+  sidebarHistory.querySelectorAll(".history-group").forEach((group) => {
+    let groupVisible = 0;
+    group.querySelectorAll(".history-item").forEach((item) => {
+      const show = !needle || (item.dataset.search || item.textContent.toLowerCase()).includes(needle);
+      item.hidden = !show;
+      if (show) groupVisible += 1;
+    });
+    group.hidden = groupVisible === 0;
+    visible += groupVisible;
   });
   const empty = document.getElementById("history-empty");
-  if (empty) empty.hidden = visible > 0 || rows.length === 0;
+  const hasAny = sidebarHistory.querySelectorAll(".history-item").length > 0;
+  if (empty && hasAny) empty.hidden = visible > 0;
+}
+
+function visibleHistoryItems() {
+  if (!sidebarHistory) return [];
+  return [...sidebarHistory.querySelectorAll(".history-item")].filter((item) => !item.hidden && item.getClientRects().length > 0);
+}
+
+if (historyQuery) {
+  historyQuery.addEventListener("keydown", (event) => {
+    if (event.key === "ArrowDown") {
+      const items = visibleHistoryItems();
+      if (items.length) {
+        event.preventDefault();
+        items[0].focus();
+      }
+    }
+  });
+}
+
+if (sidebarHistory) {
+  sidebarHistory.addEventListener("error", (event) => {
+    if (event.target instanceof HTMLImageElement) event.target.remove();
+  }, true);
+  sidebarHistory.addEventListener("keydown", (event) => {
+    const link = event.target.closest("a.history-item");
+    if (!link) return;
+    const items = visibleHistoryItems();
+    const at = items.indexOf(link);
+    if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+      event.preventDefault();
+      const step = event.key === "ArrowDown" ? 1 : -1;
+      items[(at + step + items.length) % items.length]?.focus();
+    } else if (event.key === "Escape") {
+      event.preventDefault();
+      event.stopPropagation();
+      if (historyQuery) historyQuery.focus();
+    }
+  });
+  sidebarHistory.addEventListener("click", (event) => {
+    const link = event.target.closest("a.history-item");
+    if (!link || event.defaultPrevented || event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+    if (link.pathname === location.pathname) {
+      event.preventDefault();
+      if (narrowSidebar.matches) closeDrawer();
+      return;
+    }
+    if (hasUnsavedChanges() && leaveDialog) {
+      event.preventDefault();
+      pendingLeaveHref = link.href;
+      leaveDrawerWasOpen = narrowSidebar.matches;
+      leaveDialog.showModal();
+    }
+  });
+}
+
+if (leaveDialog && document.getElementById("leave-stay") && document.getElementById("leave-go")) {
+  document.getElementById("leave-stay").addEventListener("click", () => {
+    leaveDialog.close();
+    if (leaveDrawerWasOpen) {
+      openDrawer();
+      historyQuery?.focus({ preventScroll: true });
+    } else {
+      (richEditor && !richEditor.hidden ? richEditor : editor)?.focus({ preventScroll: true });
+    }
+  });
+  document.getElementById("leave-go").addEventListener("click", () => {
+    const target = pendingLeaveHref;
+    leaveDialog.close();
+    if (target) location.href = target;
+  });
+}
+
+function hasUnsavedChanges() {
+  if (richEditor && !richEditor.hidden) return richEditor.innerHTML !== draftBaseline;
+  if (editor && !editor.hidden) return editor.value !== draftBaseline;
+  return false;
 }
 
 // 桌面端才有退出按钮（工单 #9）：令牌是服务端渲染进页面的，数据都在盘上，退出无损
@@ -747,6 +851,7 @@ function safeEditorDraft(html) {
 }
 
 function setEditing(on) {
+  if (on) draftBaseline = richEditor ? richEditor.innerHTML : (editor ? editor.value : "");
   view.hidden = on;
   editor.hidden = Boolean(richEditor) || !on;
   if (richEditor) richEditor.hidden = !on;

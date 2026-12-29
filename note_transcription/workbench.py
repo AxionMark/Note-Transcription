@@ -10,9 +10,11 @@ import json
 import os
 import re
 import shutil
+import subprocess
 import threading
 import urllib.parse
 import uuid
+from datetime import datetime
 from html import escape
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -316,6 +318,8 @@ class WorkbenchHandler(BaseHTTPRequestHandler):
                 return self._export(parts[1])
             if parts[0] == "media" and len(parts) == 3:
                 return self._media(parts[1], parts[2])
+            if parts[0] == "thumb" and len(parts) == 2:
+                return self._thumb(parts[1])
             return self._text(404, self._copy("err.route"))
         except BrokenPipeError:  # 浏览器提前断开，正常现象
             pass
@@ -426,6 +430,41 @@ class WorkbenchHandler(BaseHTTPRequestHandler):
             handle.seek(start)
             shutil.copyfileobj(handle, self.wfile, length)
 
+    def _thumb(self, pid: str) -> None:
+        """从本地 playback.mp4 抽一帧做侧栏小预览，缓存在数据目录里（不进仓库）。"""
+        project = self._project(pid)
+        if project is None:
+            return self._text(404, self._copy("err.media"))
+        playback = project.root / "playback.mp4"
+        if not playback.is_file():
+            return self._text(404, self._copy("err.media"))
+        thumb = project.root / "thumb.jpg"
+        if not thumb.is_file() or thumb.stat().st_mtime < playback.stat().st_mtime:
+            ffmpeg = tools.which("ffmpeg", self.root_dir)
+            if not ffmpeg:
+                return self._text(404, self._copy("err.media"))
+            tmp = project.root / f".thumb-{uuid.uuid4().hex[:8]}.jpg"
+            try:
+                done = subprocess.run(
+                    [
+                        ffmpeg, "-v", "error", "-ss", "1", "-i", str(playback),
+                        "-frames:v", "1", "-vf", "scale=160:-2", "-q:v", "6", "-y", str(tmp),
+                    ],
+                    capture_output=True,
+                    timeout=15,
+                    creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+                )
+                if done.returncode != 0 or not tmp.is_file():
+                    tmp.unlink(missing_ok=True)
+                    return self._text(404, self._copy("err.media"))
+                os.replace(tmp, thumb)
+            except (OSError, subprocess.SubprocessError):
+                tmp.unlink(missing_ok=True)
+                return self._text(404, self._copy("err.media"))
+            finally:
+                tmp.unlink(missing_ok=True)
+        self._send(200, "image/jpeg", thumb.read_bytes(), extra={"Cache-Control": "private, max-age=3600"})
+
     def _refuse_range(self, size: int) -> None:
         self.send_response(416)
         self.send_header("Content-Range", f"bytes */{size}")
@@ -477,12 +516,11 @@ def index_html(base_dir: Path, lang: str = i18n.DEFAULT, view: str = "notes") ->
         f'<main class="index"><div class="index-top">'
         f'<button type="button" class="sidebar-open" aria-controls="sidebar" aria-expanded="false" aria-label="{_copy("js.sidebar_expand", lang)}">☰</button>'
         f'<h1>{_copy("index.title", lang)}</h1>'
-        f"{_lang_link(lang)}{_desk_quit(lang)}</div>{_desk_banner(lang)}{drop}"
-        f'<input id="history-query" type="search" placeholder="{_copy("index.search", lang)}" autocomplete="off">'
-        f'<div id="history-empty" class="empty" hidden>{_copy("index.empty", lang)}</div>{body}</main>',
+        f"{_lang_link(lang)}{_desk_quit(lang)}</div>{_desk_banner(lang)}{drop}{body}</main>",
         lang,
         nav_view=view,
         body_class="index-page",
+        base_dir=base_dir,
     )
 
 
@@ -590,9 +628,16 @@ def page_html(project: Project, lang: str = i18n.DEFAULT) -> str:
         '<ol id="lines"></ol>'
         "</details>"
         f'</section><section class="note"><p id="note-error" class="note-error" role="alert" hidden></p>{tools}<div id="view">{note}</div></section></main>'
-        f"{spend_dialog}",
+        f"{spend_dialog}"
+        f'<dialog id="leave-dialog" aria-labelledby="leave-title"><h2 id="leave-title">{_copy("leave.title", lang)}</h2>'
+        f'<p>{_copy("leave.message", lang)}</p><div class="dialog-actions">'
+        f'<button type="button" id="leave-stay">{_copy("leave.stay", lang)}</button>'
+        f'<button type="button" id="leave-go" class="danger-btn">{_copy("leave.go", lang)}</button>'
+        f"</div></dialog>",
         lang,
         body_class="reader-page",
+        base_dir=project.root.parent.parent,
+        current_pid=summary["id"],
     )
 
 
@@ -754,12 +799,95 @@ def _lang_link(lang: str) -> str:
     return f'<a class="lang" href="/lang/{other}" rel="nofollow">{_copy("lang.link", lang)}</a>'
 
 
+H1_LINE = re.compile(r"^#\s+(.+?)\s*$")
+MONTH_SHORT_EN = ("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
+
+
+def note_title(markdown_text: str) -> str:
+    for raw in (markdown_text or "").splitlines():
+        match = H1_LINE.match(raw.strip())
+        if match:
+            text = re.sub(r"\[([^\]]+)\]\([^)]*\)", r"\1", match.group(1))
+            text = re.sub(r"[*_`]+", "", text).strip()
+            if text:
+                return text[:120]
+    return ""
+
+
+def project_local_dt(project: Project, record: dict) -> datetime:
+    raw = record.get("created_at") or record.get("updated_at")
+    if isinstance(raw, str):
+        try:
+            dt = datetime.fromisoformat(raw)
+            return dt.astimezone().replace(tzinfo=None) if dt.tzinfo else dt
+        except ValueError:
+            pass
+    return datetime.fromtimestamp(project.root.stat().st_mtime)
+
+
+def history_group_label(dt: datetime, lang: str) -> tuple:
+    today = datetime.now().date()
+    delta = (today - dt.date()).days
+    if delta <= 0:
+        return ("today", _copy("history.today", lang))
+    if delta == 1:
+        return ("yesterday", _copy("history.yesterday", lang))
+    if delta < 7:
+        return ("week", _copy("history.week", lang))
+    label = f"{dt.year}年{dt.month}月" if lang == "zh" else f"{MONTH_SHORT_EN[dt.month - 1]} {dt.year}"
+    return (("month", dt.year, dt.month), label)
+
+
+def sidebar_history_html(base_dir: Path, current_pid: str | None, lang: str) -> str:
+    entries = []
+    for project in list_projects(base_dir):
+        record = project.read_source()
+        if record is None:
+            continue
+        dt = project_local_dt(project, record)
+        file_name = (record.get("source") or {}).get("file_name") or project.root.name
+        title = note_title(read_note(project)) or file_name
+        entries.append((dt, project, title, file_name))
+    entries.sort(key=lambda item: item[0], reverse=True)
+    if not entries:
+        return f'<p class="history-none">{escape(_copy("sidebar.empty", lang))}</p>'
+
+    groups: dict[tuple, tuple[str, list[str]]] = {}
+    for dt, project, title, file_name in entries:
+        pid = project.root.name
+        key, label = history_group_label(dt, lang)
+        selected = pid == current_pid
+        has_playback = (project.root / "playback.mp4").is_file()
+        fallback = '<span class="thumb-fallback" aria-hidden="true">▶</span>'
+        img = f'<img src="/thumb/{pid}" alt="" loading="lazy">' if has_playback else ""
+        cls = "history-item selected" if selected else "history-item"
+        current = ' aria-current="page"' if selected else ""
+        search_key = f"{title} {file_name}".lower()
+        link = (
+            f'<a class="{cls}" href="/p/{pid}"{current} data-search="{escape(search_key)}" title="{escape(title)}">'
+            f'<span class="history-thumb">{fallback}{img}</span>'
+            f'<span class="history-meta"><b>{escape(title)}</b><small>{escape(clock_text((record.get("media") or {}).get("duration_seconds"), lang))}</small></span>'
+            "</a>"
+        )
+        groups.setdefault(key, (label, []))[1].append(link)
+
+    sections = "".join(
+        f'<section class="history-group"><div class="history-date">{escape(label)}</div><div class="history-items">{"".join(links)}</div></section>'
+        for label, links in groups.values()
+    )
+    no_match = _copy("sidebar.no_match", lang)
+    return f'{sections}<p class="history-none" id="history-empty" hidden>{escape(no_match)}</p>'
+
+
 def _shell(
     title: str,
     body: str,
     lang: str = i18n.DEFAULT,
     nav_view: str = "notes",
     body_class: str = "",
+    *,
+    base_dir: Path | None = None,
+    current_pid: str | None = None,
 ) -> str:
     chosen = i18n.resolve(lang)
     data = {"lang": chosen, "copy": i18n.client_copy(chosen)}
@@ -769,6 +897,22 @@ def _shell(
     boot = json.dumps(data, ensure_ascii=False)
     active = {"notes": "", "recent": "", "all": ""}
     active[nav_view if nav_view in active else "notes"] = ' class="selected"'
+    history = (
+        '<div class="history-scroll"><nav class="history-nav" aria-label="'
+        + _copy("sidebar.history_label", lang)
+        + '">'
+        + sidebar_history_html(base_dir, current_pid, lang)
+        + "</nav></div>"
+        if base_dir is not None
+        else ""
+    )
+    search = (
+        '<div class="sidebar-search">'
+        f'<input type="search" id="history-query" placeholder="{_copy("index.search", lang)}" aria-label="{_copy("index.search", lang)}" autocomplete="off">'
+        "<kbd>Ctrl K</kbd></div>"
+        if base_dir is not None
+        else ""
+    )
     sidebar = (
         f'<aside class="sidebar" id="sidebar" aria-label="{_copy("nav.label", lang)}">'
         f'<div class="brand"><a href="/"><strong>{escape(i18n.BRAND)}</strong></a>'
@@ -779,7 +923,7 @@ def _shell(
         f'<a{active["recent"]} href="/?view=recent">{_copy("nav.recent", lang)}</a>'
         f'<a{active["all"]} href="/?view=all">{_copy("nav.videos", lang)}</a>'
         f'<span class="disabled">{_copy("nav.settings", lang)}</span>'
-        '</nav></aside>'
+        f'</nav>{search}{history}</aside>'
     )
     return (
         f'<!doctype html><html lang="{ATTRS[chosen]}"><head><meta charset="utf-8">'

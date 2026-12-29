@@ -56,10 +56,14 @@ class ReceiveTest(UploadTest):
     def test_same_file_twice_does_not_take_disk_twice(self):
         first = json.loads(self.upload("重传.mp4", self.video.read_bytes())[1])
         self.wait(first["job"])
+        projects_before = list((self.tmp / "videos").iterdir())
         second = json.loads(self.upload("重传.mp4", self.video.read_bytes())[1])
+        self.wait(second["job"])
         self.assertEqual(first["project"], second["project"])
         self.assertEqual(len(self.uploads()), 1)
-        self.assertEqual(self.request("/")[1].count("重传.mp4"), 1)
+        self.assertEqual(list((self.tmp / "videos").iterdir()), projects_before, "重传同一文件不应多出项目目录")
+        body = self.request("/")[1]
+        self.assertEqual(body.count(' data-search="'), len(projects_before), "侧栏历史不重复列同一项目")
 
     def test_path_never_escapes_the_uploads_folder(self):
         body = self.video.read_bytes()
