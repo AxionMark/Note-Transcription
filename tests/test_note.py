@@ -225,6 +225,23 @@ class NoteTest(NoteHarness):
         self.assertEqual(self.read_note(), first)
         self.assertEqual(len(FAKE.requests), 1, "拒绝重写时不该先花钱")
 
+    def test_forced_regeneration_backs_up_current_note_before_overwrite(self):
+        self.assertEqual(self.cli("note")[0], 0)
+        edited = "# 用户改过的笔记\n\n- 手工补充的重点\n"
+        (self.project.root / NOTE_FILE).write_text(edited, encoding="utf-8")
+        FAKE.reply = "- 重新生成的第二版 [seg:1]"
+
+        self.assertEqual(self.cli("note", "--force")[0], 0)
+        backup = self.project.root / "note.prev.md"
+        self.assertTrue(backup.is_file(), "覆盖重做前应把旧笔记备份到 note.prev.md")
+        self.assertEqual(backup.read_text(encoding="utf-8"), edited)
+        self.assertIn("重新生成的第二版", self.read_note())
+
+        FAKE.status = 500
+        FAKE.reply = "- 不应写入 [seg:1]"
+        self.assertEqual(self.cli("note", "--force")[0], 2)
+        self.assertEqual(backup.read_text(encoding="utf-8"), edited, "生成失败时旧备份不能被半成品覆盖")
+
 
 class SentenceUnitNoteTest(NoteHarness):
     """转写带句级时间时，笔记引用的是句子，跳过去落到句子起点（工单 #7）。"""

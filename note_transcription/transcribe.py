@@ -263,6 +263,21 @@ def build_plan(project: Project, provider: Provider, lang: str = DEFAULT) -> Pla
     )
 
 
+def cached_indices(
+    project: Project,
+    provider: Provider,
+    plan: Plan,
+    force: bool = False,
+    lang: str = DEFAULT,
+) -> set[int]:
+    """不联网查出本次会命中缓存的片段编号；force 时全部重传。"""
+    if force:
+        return set()
+    spans = [[chunk.start, chunk.end] for chunk in plan.chunks]
+    done = _load_cache(project, _signature(provider, plan.audio, plan.fmt, lang), spans)
+    return {chunk.index for chunk in plan.chunks if chunk.index in done}
+
+
 def run(
     project: Project,
     provider: Provider,

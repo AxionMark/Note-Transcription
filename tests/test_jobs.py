@@ -147,6 +147,110 @@ class RunRouteTest(JobTest):
         self.assertIn("/static/app.js", page)
 
 
+class ProcessToolsDisclosureTest(JobTest):
+    """工单 #16：完成态收起处理工具但保留入口，未完成/运行/失败可见，云重做先预估且可取消。"""
+
+    def page(self) -> str:
+        return self.request(f"/p/{self.project.root.name}")[1]
+
+    def test_incomplete_project_keeps_next_step_expanded(self):
+        page = self.page()
+        self.assertIn('<details class="run" id="process-tools" open>', page)
+        self.assertIn("处理工具", page)
+        self.assertNotIn("重新处理</span>", page)
+        for step in jobs.PAGE_STEPS:
+            self.assertIn(f'data-step="{step}"', page)
+
+    def test_completed_project_collapses_tools_but_keeps_entry_and_steps(self):
+        (self.project.root / "note.md").write_text("# 已有笔记\n", encoding="utf-8")
+        page = self.page()
+        self.assertIn('<details class="run" id="process-tools">', page)
+        self.assertIn("重新处理</span>", page)
+        self.assertIn('id="job-compact"', page)
+        for step in jobs.PAGE_STEPS:
+            self.assertIn(f'data-step="{step}"', page)
+        self.assertIn('id="spend-dialog"', page)
+
+    def test_running_job_is_visible_on_reopen_without_starting_it_again(self):
+        running = jobs.Job("run12345", self.project.root.name, "transcribe", lang="zh")
+        running.report("正在转写第 1 段")
+        workbench.REGISTRY._jobs[running.id] = running
+        page = self.page()
+        self.assertIn('<details class="run" id="process-tools" open>', page)
+        self.assertIn('data-job-id="run12345" data-job-status="running"', page)
+        self.assertIn("正在转写第 1 段", page)
+        self.assertEqual(len(workbench.REGISTRY._jobs), 1)
+
+    def test_failed_job_shows_reason_on_page_and_later_success_clears_it(self):
+        failed = jobs.Job("fail1234", self.project.root.name, "note", status="failed", lang="zh", force=True)
+        failed.report("Error: 模拟的笔记生成失败原因")
+        failed.stage = "失败"
+        failed.exit_code = 2
+        workbench.REGISTRY._jobs[failed.id] = failed
+        page = self.page()
+        self.assertIn('<details class="run" id="process-tools" open>', page)
+        self.assertIn('data-job-status="failed"', page)
+        self.assertIn("模拟的笔记生成失败原因", page)
+        self.assertIn('class="retry-step" data-retry-step="note" data-retry-force="1"', page)
+        self.assertIn("重试这一步", page)
+
+        ok = jobs.Job("ok123456", self.project.root.name, "note", status="done", lang="zh")
+        ok.stage = "完成"
+        ok.exit_code = 0
+        workbench.REGISTRY._jobs[ok.id] = ok
+        self.assertNotIn("模拟的笔记生成失败原因", self.page())
+
+    def test_plan_endpoint_estimates_without_key_or_creating_job(self):
+        (self.project.root / "transcript.json").write_text(
+            json.dumps({"schema_version": 1, "segments": [
+                {"index": 1, "start": 0.0, "end": 5.0, "text": "第一段内容"},
+                {"index": 2, "start": 5.0, "end": 10.0, "text": "第二段内容"},
+            ]}), encoding="utf-8",
+        )
+        pid = self.project.root.name
+        status, raw = self.request(f"/plan/{pid}?step=note&force=0")
+        self.assertEqual(status, 200, raw)
+        plan = json.loads(raw)
+        self.assertEqual(plan["count"], 2)
+        self.assertEqual(plan["chars"], 10)
+        self.assertFalse(plan["note_exists"])
+        self.assertFalse(workbench.REGISTRY._jobs, "只预估用量绝不能启动任务")
+
+        (self.project.root / "note.md").write_text("旧笔记", encoding="utf-8")
+        kept = json.loads(self.request(f"/plan/{pid}?step=note&force=0")[1])
+        self.assertTrue(kept["note_exists"])
+        self.assertTrue(json.loads(self.request(f"/plan/{pid}?step=note&force=1")[1])["force"])
+
+        # 还没准备音频时给可读提示，而不是建一个必败的后台任务
+        missing = self.request(f"/plan/{pid}?step=transcribe&force=0")
+        self.assertEqual(missing[0], 409)
+        self.assertIn("nt prepare", missing[1])
+        self.assertFalse(workbench.REGISTRY._jobs)
+
+    def test_plan_transcribe_counts_cache_only_for_non_force(self):
+        self.assertEqual(self.run_cli("prepare")[0], 0)
+        pid = self.project.root.name
+        status, raw = self.request(f"/plan/{pid}?step=transcribe&force=0")
+        self.assertEqual(status, 200, raw)
+        plan = json.loads(raw)
+        self.assertGreaterEqual(plan["total"], 1)
+        self.assertEqual(plan["cached"], 0)
+        self.assertEqual(plan["upload"], plan["total"])
+        self.assertTrue(plan["size"])
+        self.assertEqual(self.request(f"/plan/{pid}?step=bogus")[0], 409)
+
+    def test_english_plan_error_follows_request_language(self):
+        pid = self.project.root.name
+        status, _ = self.request(f"/plan/{pid}?step=note")
+        self.assertEqual(status, 409)
+        status, body = self.request(
+            f"/plan/{pid}?step=note", headers={"Cookie": "nt-lang=en"}
+        )
+        self.assertEqual(status, 409)
+        self.assertIn("nt transcribe", body)
+        self.assertNotIn("还没有", body)
+
+
 class RegistryTest(JobTest):
     def test_snapshot_reports_elapsed_and_stage(self):
         status, text = self.post(self.project.root.name, {"step": "prepare"})

@@ -20,8 +20,10 @@ from .note import NOTE_FILE, NoteError, generate as generate_note, load_units
 from .probe import ProbeError, probe
 from .storage import TRANSCRIPT_FILE, Project, build_record, now_stamp, open_project
 from .transcode import TranscodeError, artifacts_exist, prepare
-from .transcribe import Chunk, Plan, TranscribeError, build_plan
+from .transcribe import Chunk, Plan, TranscribeError, build_plan, cached_indices
 from .transcribe import run as run_transcribe
+
+NOTE_BACKUP = "note.prev.md"
 
 
 class UserError(Exception):
@@ -29,6 +31,76 @@ class UserError(Exception):
 
 
 Reporter = Callable[[str], None]
+
+
+def preview(
+    step: str,
+    video: str | Path,
+    base_dir: Path,
+    *,
+    force: bool = False,
+    lang: str = DEFAULT,
+) -> dict:
+    """只读估算云步骤会发送什么和多少用量，不查 key、不联网、不建任务。"""
+    video_path = _resolve_video(video, lang)
+    project = open_project(video_path, base_dir)
+    record = project.read_source()
+    if record is None:
+        raise UserError(t("err.not_imported", lang, video=video_path))
+
+    if step == "transcribe":
+        if not (record.get("artifacts") or {}).get("audio"):
+            raise UserError(t("err.no_audio_ready", lang, video=video_path))
+        try:
+            provider = load_provider(base_dir, lang=lang)
+            plan = build_plan(project, provider, lang)
+        except ValueError as exc:
+            raise UserError(str(exc)) from exc
+        except TranscribeError as exc:
+            raise UserError(str(exc)) from exc
+        cached = cached_indices(project, provider, plan, force=force, lang=lang)
+        upload_seconds = sum(chunk.duration for chunk in plan.chunks if chunk.index not in cached)
+        return {
+            "step": "transcribe",
+            "force": force,
+            "label": provider_label(provider, lang),
+            "model": provider.model,
+            "url": f"{provider.base_url}/audio/transcriptions",
+            "duration": round(plan.duration, 1),
+            "total": len(plan.chunks),
+            "cached": len(cached),
+            "upload": len(plan.chunks) - len(cached),
+            "size": format_size(int(upload_seconds * plan.fmt.bytes_per_second)),
+            "fmt": plan.fmt.name,
+        }
+
+    if step == "note":
+        note_file = project.root / NOTE_FILE
+        note_exists = note_file.is_file()
+        if not (project.root / TRANSCRIPT_FILE).is_file():
+            raise UserError(t("err.no_transcript", lang, video=video_path))
+        try:
+            provider = load_llm_provider(base_dir, lang=lang)
+        except ValueError as exc:
+            raise UserError(str(exc)) from exc
+        try:
+            level, chosen = load_units(project, lang)
+        except NoteError as exc:
+            raise UserError(str(exc)) from exc
+        return {
+            "step": "note",
+            "force": force,
+            "label": provider_label(provider, lang),
+            "model": provider.model,
+            "url": llm.endpoint(provider),
+            "level": level,
+            "count": len(chosen),
+            "chars": sum(len(unit["text"]) for unit in chosen),
+            "note_exists": note_exists,
+            "backup": NOTE_BACKUP,
+        }
+
+    raise UserError(t("pl.unknown_step", lang, step=step))
 
 
 def run(
@@ -374,7 +446,12 @@ def _note(video_path: Path, base_dir: Path, report: Reporter, force: bool, dry_r
     except NoteError as exc:
         raise UserError(str(exc)) from exc
 
+    backed_up = note_file.is_file()
+    if backed_up:
+        project.write_text(NOTE_BACKUP, note_file.read_text(encoding="utf-8"))
     project.write_text(NOTE_FILE, result.markdown)
+    if backed_up:
+        report(t("pl.backup_note", lang, name=NOTE_BACKUP))
     record["updated_at"] = now_stamp()
     record.setdefault("artifacts", {})[
         "note"

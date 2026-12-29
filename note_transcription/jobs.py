@@ -34,6 +34,7 @@ class Job:
     finished_at: float | None = None
     exit_code: int | None = None
     lang: str = DEFAULT
+    force: bool = False
 
     def __post_init__(self) -> None:
         if isinstance(self.steps, str):
@@ -63,6 +64,7 @@ class Job:
             "seconds": round((self.finished_at or time.time()) - self.started_at, 1),
             "exit_code": self.exit_code,
             "log": self.lines[-14:],
+            "force": self.force,
         }
 
 
@@ -87,7 +89,7 @@ class Registry:
         if unknown:
             raise JobError(t("job.unknown_step", lang, step=unknown[0], steps=t("list.sep", lang).join(STEPS)))
         video = Path(video_path)
-        job = Job(uuid.uuid4().hex[:8], project_id(video), steps, lang=lang)
+        job = Job(uuid.uuid4().hex[:8], project_id(video), steps, lang=lang, force=force)
         with self._lock:
             busy = next(
                 (j for j in self._jobs.values() if j.status == "running" and j.project_id == job.project_id),
@@ -128,5 +130,12 @@ class Registry:
         with self._lock:
             return next(
                 (j for j in self._jobs.values() if j.status == "running" and j.project_id == project_id),
+                None,
+            )
+
+    def latest(self, project_id: str) -> Job | None:
+        with self._lock:
+            return next(
+                (j for j in reversed(list(self._jobs.values())) if j.project_id == project_id),
                 None,
             )

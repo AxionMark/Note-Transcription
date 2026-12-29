@@ -130,7 +130,7 @@ class WorkbenchLanguageTest(WorkbenchTest):
 
     def test_choice_survives_reload(self):
         for _ in range(3):
-            self.assertIn("Overwrite existing results", self.text(f"/p/{PROJECT}", "en"))
+            self.assertIn(i18n.t("project.force", "en"), self.text(f"/p/{PROJECT}", "en"))
 
     def lang_switch(self, code: str, referer: str | None = None):
         """点一次语言开关，把 303 的响应头和带 cookie 的后续浏览器会话一起交回去。"""
@@ -198,7 +198,7 @@ class WorkbenchLanguageTest(WorkbenchTest):
         for key in ("step.prepare", "step.transcribe", "step.note", "project.force", "project.source"):
             self.assertNotIn(i18n.COPY[key][0], en)
         zh = self.text(f"/p/{PROJECT}")
-        for label in ("准备素材", "转写", "生成笔记", "覆盖已有结果", "编辑笔记"):
+        for label in ("准备素材", "转写", "生成笔记", "覆盖重做", "编辑笔记"):
             self.assertIn(label, zh)
         self.assertNotIn("Prepare media", zh)
 

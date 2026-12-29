@@ -35,7 +35,14 @@ COPY: dict[str, tuple[str, str]] = {
     "step.prepare": ("准备素材", "Prepare media"),
     "step.transcribe": ("转写", "Transcribe"),
     "step.note": ("生成笔记", "Generate note"),
-    "project.force": ("覆盖已有结果", "Overwrite existing results"),
+    "project.reprocess": ("重新处理", "Reprocess"),
+    "project.process_tools": ("处理工具", "Processing tools"),
+    "project.force": ("覆盖重做（忽略缓存、重写已有结果）", "Overwrite (ignore cache and redo)"),
+    "project.reuse_hint": (
+        "默认使用已有结果：转写复用缓存片段，已有笔记不重复生成；勾选「覆盖重做」后忽略缓存重跑并替换旧文件。",
+        "Reuse by default: cached transcript chunks are reused and an existing note is kept."
+        " Tick Overwrite to ignore the cache and replace existing files.",
+    ),
     "project.spend": (
         "转写与生成笔记会调用云端服务，花你 key 的额度；准备素材只在本机跑 ffmpeg。",
         "Transcribing and generating notes call a cloud service and spend your key's quota;"
@@ -266,6 +273,7 @@ COPY: dict[str, tuple[str, str]] = {
     ),
     "pl.chars": ("  送出字数  {count} 字", "  Sending     {count} characters"),
     "pl.note_done": ("已生成笔记 {name}", "Note written for {name}"),
+    "pl.backup_note": ("  旧笔记备份  已存为 {name}", "  Previous note backed up to {name}"),
     "pl.stamps": ("  时间标记  {count} 处", "  Timestamps  {count}"),
     "pl.first_line": ("  首行      {text}", "  First line  {text}"),
     "pl.first_line_empty": ("（空）", "(empty)"),
@@ -465,9 +473,51 @@ COPY: dict[str, tuple[str, str]] = {
         "choices[0].message.content is not a string but {type}",
     ),
     # ------------------------------------------------------------ 客户端
-    "js.confirm_spend": (
-        "「{step}」会调用云端服务，花你 key 的额度。继续吗？",
-        '"{step}" calls a cloud service and spends your key\'s quota. Continue?',
+    "js.plan_loading": ("正在本地估算用量…", "Estimating usage locally…"),
+    "js.plan_failed": ("无法估算这一步", "Cannot estimate this step"),
+    "js.spend_title": ("确认调用云端服务", "Confirm cloud service call"),
+    "js.mode_reuse": ("方式：使用已有结果（不强制重跑）", "Mode: reuse existing results"),
+    "js.mode_force": ("方式：覆盖重做（忽略已有缓存和结果）", "Mode: overwrite and redo"),
+    "js.plan_service": ("服务商与模型：{label} · {model}", "Service & model: {label} · {model}"),
+    "js.plan_url": ("发送地址：{url}", "Endpoint: {url}"),
+    "js.plan_audio_reuse": (
+        "发送内容：本地 {fmt} 音频切片共 {total} 段，复用缓存 {cached} 段，本次上传 {upload} 段（约 {size}）。",
+        "Content: {total} local {fmt} audio chunks; {cached} from cache, {upload} to upload now (~{size}).",
+    ),
+    "js.plan_audio_force": (
+        "发送内容：忽略转写缓存，全部 {total} 段本地 {fmt} 音频切片重新上传（约 {size}）。",
+        "Content: ignore cache and re-upload all {total} local {fmt} audio chunks (~{size}).",
+    ),
+    "js.plan_note_sentence": (
+        "发送内容：转写句子 {count} 句，共 {chars} 字文本。",
+        "Content: {count} transcript sentences ({chars} characters of text).",
+    ),
+    "js.plan_note_chunk": (
+        "发送内容：转写片段 {count} 段，共 {chars} 字文本。",
+        "Content: {count} transcript chunks ({chars} characters of text).",
+    ),
+    "js.plan_note_new": ("本地将新建 note.md。", "This creates note.md locally."),
+    "js.plan_note_keep": (
+        "本地已有 note.md：使用已有结果不会重新生成或覆盖笔记。若要重做，请勾选「覆盖重做」后再点「生成笔记」。",
+        "note.md already exists: reusing results will not regenerate or overwrite it."
+        " Tick Overwrite before pressing Generate note if you want a fresh one.",
+    ),
+    "js.plan_note_overwrite": (
+        "将替换现有 note.md（含你改过的内容），覆盖前自动备份到 {backup}。",
+        "This replaces note.md (including your edits); the current file is backed up to {backup} first.",
+    ),
+    "js.spend_warning": (
+        "继续后将调用云端服务，花你 key 的额度。取消则不启动任务、不发送任何内容、不改动笔记。",
+        "Continuing calls a cloud service and spends your key's quota."
+        " Cancel starts no job, sends nothing and leaves the note untouched.",
+    ),
+    "js.spend_cancel": ("取消", "Cancel"),
+    "js.spend_ok": ("继续并调用云端", "Continue and call cloud"),
+    "js.spend_close": ("知道了", "Got it"),
+    "js.retry_step": ("重试这一步", "Retry this step"),
+    "js.note_updated_on_disk": (
+        "后台处理完成时你正在编辑笔记，已保留当前草稿，未刷新编辑器。",
+        "A background job finished while you were editing; your draft was kept and the editor was not reloaded.",
     ),
     "js.no_server": ("连不上本地服务", "Cannot reach the local server"),
     "js.not_started": ("没能启动", "Could not start"),

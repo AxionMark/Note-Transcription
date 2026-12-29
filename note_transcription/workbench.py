@@ -17,7 +17,7 @@ from html import escape
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-from . import i18n, jobs, tools
+from . import i18n, jobs, pipeline, tools
 from .note import NOTE_FILE, format_clock
 from .storage import TRANSCRIPT_FILE, UPLOAD_SUBDIR, VIDEO_SUBDIR, Project, list_projects, project_id
 
@@ -251,6 +251,23 @@ class WorkbenchHandler(BaseHTTPRequestHandler):
             }
         )
 
+    def _plan(self, pid: str, query: dict) -> None:
+        """云端步骤运行前的本地用量预估：只读，不建后台任务，不联网。"""
+        project = self._project(pid)
+        if project is None:
+            return self._text(404, self._copy("err.project"))
+        record = project.read_source() or {}
+        video = (record.get("source") or {}).get("path")
+        if not video:
+            return self._text(409, self._copy("err.no_source_path"))
+        step = (query.get("step") or [""])[0]
+        force = (query.get("force") or ["0"])[0] in {"1", "true", "yes"}
+        try:
+            plan = pipeline.preview(step, video, self.root_dir, force=force, lang=self.lang)
+        except pipeline.UserError as exc:
+            return self._text(409, str(exc))
+        self._json(plan)
+
     def _export(self, pid: str) -> None:
         project = self._project(pid)
         text = read_note(project) if project else ""
@@ -292,6 +309,9 @@ class WorkbenchHandler(BaseHTTPRequestHandler):
                 if job is None:
                     return self._text(404, self._copy("err.no_job"))
                 return self._json(job.snapshot())
+            if parts[0] == "plan" and len(parts) == 2:
+                query = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
+                return self._plan(parts[1], query)
             if parts[0] == "export" and len(parts) == 2:
                 return self._export(parts[1])
             if parts[0] == "media" and len(parts) == 3:
@@ -495,17 +515,36 @@ def page_html(project: Project, lang: str = i18n.DEFAULT) -> str:
         note = f'<p class="empty">{_copy("project.empty_note", lang)}</p>'
     else:
         note = f'<p class="empty">{_copy("project.empty_transcript", lang)}</p>'
+    note_exists = (project.root / NOTE_FILE).is_file()
+    last = REGISTRY.latest(summary["id"])
+    last_status = last.status if last else ""
+    tools_open = not note_exists or last_status in {"running", "failed"}
+    entry_label = _copy("project.reprocess" if note_exists else "project.process_tools", lang)
+    compact_text = (
+        f"{last.stage} · {last.detail}" if last and last.detail != last.stage else (last.stage if last else summary["stage"])
+    )
+    job_attrs = ""
+    job_body = ""
+    if last:
+        snap = last.snapshot()
+        job_attrs = f' data-job-id="{escape(snap["job"])}" data-job-status="{escape(snap["status"])}"'
+        job_body = job_html(snap, lang)
     head = (
         f'<header><button type="button" class="sidebar-open" aria-controls="sidebar" aria-expanded="false" aria-label="{_copy("js.sidebar_expand", lang)}">☰</button>'
         f'<a href="/">{_copy("index.title", lang)}</a><i>/</i><b>{escape(summary["name"])}</b>'
         f'<span>{summary["duration_text"]}</span>{header_export}{_lang_link(lang)}</header>'
-        '<div class="run"><div class="steps">'
-        f'<button data-step="prepare">{_copy("step.prepare", lang)}</button>'
-        f'<button data-step="transcribe">{_copy("step.transcribe", lang)}</button>'
-        f'<button data-step="note">{_copy("step.note", lang)}</button>'
+        f'<details class="run" id="process-tools"{" open" if tools_open else ""}>'
+        f'<summary id="tools-summary"><span class="tools-entry">{entry_label}</span>'
+        f'<span id="job-compact" role="status" aria-live="polite">{escape(compact_text)}</span></summary>'
+        '<div class="run-body"><div class="steps">'
+        f'<button type="button" data-step="prepare">{_copy("step.prepare", lang)}</button>'
+        f'<button type="button" data-step="transcribe">{_copy("step.transcribe", lang)}</button>'
+        f'<button type="button" data-step="note">{_copy("step.note", lang)}</button>'
         f'<label><input type="checkbox" id="force">{_copy("project.force", lang)}</label>'
-        f'</div><p class="spend">{_copy("project.spend", lang)}</p>'
-        '<output id="job" hidden></output></div>'
+        f'</div><p class="reuse-hint">{_copy("project.reuse_hint", lang)}</p>'
+        f'<p class="spend">{_copy("project.spend", lang)}</p>'
+        f'<output id="job" class="{escape(last_status)}"{job_attrs}{"" if last else " hidden"}>{job_body}</output></div>'
+        "</details>"
     )
     video = (
         '<video id="clip" controls playsinline preload="metadata" '
@@ -529,6 +568,15 @@ def page_html(project: Project, lang: str = i18n.DEFAULT) -> str:
         )
     else:
         tools = ""
+    spend_dialog = (
+        f'<dialog id="spend-dialog" aria-labelledby="spend-title"><h2 id="spend-title">{_copy("js.spend_title", lang)}</h2>'
+        '<ul id="spend-lines" class="spend-lines"></ul>'
+        f'<p id="spend-warning" class="spend-warning">{_copy("js.spend_warning", lang)}</p>'
+        '<div class="dialog-actions">'
+        f'<button type="button" id="spend-cancel">{_copy("js.spend_cancel", lang)}</button>'
+        f'<button type="button" id="spend-ok" class="primary">{_copy("js.spend_ok", lang)}</button>'
+        "</div></dialog>"
+    )
     return _shell(
         f'{summary["name"]} · {i18n.BRAND}',
         f'{head}<main class="split"><section class="player">{video}'
@@ -541,9 +589,26 @@ def page_html(project: Project, lang: str = i18n.DEFAULT) -> str:
         f'<p class="hint">{precision}</p>'
         '<ol id="lines"></ol>'
         "</details>"
-        f"</section><section class=\"note\">{tools}<div id=\"view\">{note}</div></section></main>",
+        f'</section><section class="note"><p id="note-error" class="note-error" role="alert" hidden></p>{tools}<div id="view">{note}</div></section></main>'
+        f"{spend_dialog}",
         lang,
         body_class="reader-page",
+    )
+
+
+def job_html(snap: dict, lang: str) -> str:
+    items = "".join(f"<li>{escape(str(line))}</li>" for line in (snap.get("log") or []))
+    retry = ""
+    if snap.get("status") == "failed" and snap.get("step") in jobs.PAGE_STEPS:
+        retry_force = "1" if snap.get("force") else "0"
+        retry = (
+            f' <button type="button" class="retry-step" data-retry-step="{escape(snap["step"])}"'
+            f' data-retry-force="{retry_force}">{_copy("js.retry_step", lang)}</button>'
+        )
+    detail = snap.get("detail") or ""
+    return (
+        f"<b>{escape(str(snap.get('stage') or ''))}{retry}</b>"
+        f"<span>{escape(str(detail))}</span><ul>{items}</ul>"
     )
 
 
