@@ -16,6 +16,7 @@ document.addEventListener('error',e=>{
 },true)
 const pic=n=>'frames/'+n+'.webp'
 const video=$('video'),article=$('article'),nav=$('nav'),file=$('[type=file]')
+const subtitle=$('#subtitle'),subtitleMenu=$('#subtitleMenu'),originalSubtitleToggle=$('#originalSubtitleToggle'),translatedSubtitleToggle=$('#translatedSubtitleToggle'),subtitleLanguage=$('#subtitleLanguage')
 all('[data-i]').forEach(el=>el.tagName==='I'?el.outerHTML=icon(el.dataset.i).replace('<svg','<svg class="'+el.className+'"'):el.innerHTML=icon(el.dataset.i))
 let current,position,playing,rate=1,following=true,last,toastTimer,job
 function notify(s){
@@ -44,6 +45,8 @@ function historyList(){
 query.oninput=historyList
 function select(s){
  pause();current=s;position=s===samples.find(x=>!x.temp)?262:0;last=-1
+ originalSubtitleToggle.checked=false;translatedSubtitleToggle.checked=false
+ subtitle.hidden=true;subtitleLanguage.value=localStorage.getItem('frame-subtitle-language-default')||'en'
  document.body.classList.remove('drawer','focused');$('#focus').innerHTML=icon('expand')
  $('#name').textContent=s.title;historyList()
  video.hidden=!s.url;frame.hidden=!!s.url
@@ -72,8 +75,39 @@ function tick(){
   const frames=current.frames
   frame.src=pic(frames[Math.floor(i*frames.length/current.lines.length)])
  }
+ renderSubtitle(i)
  all('#lines button').forEach((b,j)=>b.classList.toggle('current',j===i))
  if(following)centerLine()
+}
+const subtitleDemoEnglish=[
+ 'Today we are in this valley, talking about how to turn a landscape into a photograph with depth.',
+ 'Before taking the shot, think about what you want people to notice first.',
+ 'This scene has trees in front, mountains in the distance, and an open valley between them.',
+ 'Lower the camera to bring the rocks into the frame and invite viewers into the scene.',
+ 'Follow the road with your eyes until it reaches the foot of the mountain.',
+ 'Move left and shoot from the lower-left corner to create depth.',
+ 'The curve by the lake leads the eye back to the snow-covered mountain.',
+ 'If a line leads the eye out of the frame, look for another angle.',
+ 'Near sunset, notice the warm light on the mountain ridge.',
+ 'Check the histogram and keep detail in the brightest clouds.',
+ 'Wait here and watch how the cloud shadows move.',
+ 'For the final exercise, look for anything you can remove from the frame.',
+ 'The branch at the edge draws attention, so move the camera slightly right.',
+ 'Keeping this calm stretch of water makes the distant mountain stand out.'
+]
+function renderSubtitle(i){
+ const showOriginal=originalSubtitleToggle.checked,showTranslation=translatedSubtitleToggle.checked
+ subtitle.hidden=!(showOriginal||showTranslation)||i<0
+ if(subtitle.hidden)return
+ subtitle.replaceChildren()
+ if(showOriginal){const line=document.createElement('span');line.textContent=current.lines[i]||'';subtitle.append(line)}
+ if(showTranslation){
+  const line=document.createElement('span')
+  const lang=subtitleLanguage.value
+  line.textContent=lang==='en'&&current.title===samples[0].title?(subtitleDemoEnglish[i]||''):'原型暂无该语言译文'
+  line.lang=lang
+  subtitle.append(line)
+ }
 }
 function showTranscript(open){
  transcript.hidden=!open
@@ -120,6 +154,32 @@ progress.oninput=()=>seek(+progress.value,false)
 volume.onclick=()=>{video.muted=!video.muted;volume.innerHTML=icon(video.muted?'volume-x':'volume-2')}
 speed.onclick=()=>{
  rate=rate===2?.75:rate+.25;speed.textContent=rate+'×';video.playbackRate=rate
+}
+$('#subtitleMenuButton').onclick=()=>{
+ const open=subtitleMenu.hidden
+ subtitleMenu.hidden=!open;$('#subtitleMenuButton').setAttribute('aria-expanded',open)
+}
+$('#closeSubtitleMenu').onclick=()=>{subtitleMenu.hidden=true;$('#subtitleMenuButton').setAttribute('aria-expanded','false')}
+originalSubtitleToggle.onchange=()=>{
+ if(!originalSubtitleToggle.checked)translatedSubtitleToggle.checked=false
+ renderSubtitle(last)
+}
+subtitleLanguage.value=localStorage.getItem('frame-subtitle-language-default')||'en'
+subtitleLanguage.onchange=()=>{renderSubtitle(last)}
+$('#saveSubtitleDefault').onclick=()=>{
+ localStorage.setItem('frame-subtitle-language-default',subtitleLanguage.value)
+ notify('已更新默认翻译语言')
+}
+translatedSubtitleToggle.onchange=()=>{
+ if(!translatedSubtitleToggle.checked){renderSubtitle(last);return}
+ translatedSubtitleToggle.checked=false
+ $('#translationLanguageLabel').textContent=subtitleLanguage.selectedOptions[0].textContent
+ $('#translationNotice').showModal()
+}
+$('#cancelTranslation').onclick=()=>$('#translationNotice').close()
+$('#confirmTranslation').onclick=()=>{
+ $('#translationNotice').close();translatedSubtitleToggle.checked=true;originalSubtitleToggle.checked=true
+ renderSubtitle(last);notify('已显示模拟双语字幕 · 未调用服务')
 }
 function full(){document.fullscreenElement?document.exitFullscreen():player.requestFullscreen()}
 setInterval(()=>{

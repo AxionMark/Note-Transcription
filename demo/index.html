@@ -16,9 +16,17 @@
 <section id="left">
 <div id="player">
 <img id="frame" alt="课程演示画面"><video playsinline hidden></video>
+<div id="subtitle" aria-live="polite" hidden></div>
 <div class="control"><input id="progress" type="range" aria-label="视频进度" min="0" step=".1">
 <div><button data-i="play" title="播放" id="play"></button><span id="time"></span>
-<button id="speed" title="调整倍速">1×</button><button data-i="volume-x" id="volume" title="静音示例"></button><button data-i="maximize" title="全屏" onclick="full()"></button></div></div>
+<button id="speed" title="调整倍速">1×</button><button data-i="volume-x" id="volume" title="静音示例"></button><button id="subtitleMenuButton" title="字幕与视频设置" aria-label="字幕与视频设置" aria-expanded="false">CC</button><button data-i="maximize" title="全屏" onclick="full()"></button></div></div>
+<section id="subtitleMenu" aria-label="字幕与视频设置" hidden>
+<div class="subtitle-menu-head"><strong>字幕与视频设置</strong><button id="closeSubtitleMenu" aria-label="关闭设置">×</button></div>
+<label class="subtitle-option"><span>显示原文字幕</span><input id="originalSubtitleToggle" type="checkbox"></label>
+<label class="subtitle-option"><span>双语字幕</span><input id="translatedSubtitleToggle" type="checkbox"></label>
+<label class="subtitle-language">默认翻译语言<select id="subtitleLanguage"><option value="en">英语</option><option value="ja">日语</option><option value="ko">韩语</option><option value="zh">简体中文</option></select></label>
+<button id="saveSubtitleDefault" class="subtitle-default">将当前语言设为默认</button><p class="subtitle-hint">切换视频后回到默认语言。</p>
+</section>
 </div>
 <button id="transcriptToggle" aria-controls="transcript" aria-expanded="false" onclick="showTranscript(transcript.hidden)"><i data-i="audio-lines"></i>转写原文<i data-i="chevron-down"></i></button>
 <div class="status-bar" role="status" aria-live="polite"><span class="spinner"></span><span class="status-msg"></span></div>
@@ -41,6 +49,7 @@
 <button class="primary" onclick="generate()">用示例视频体验</button></div>
 <div id="loading" hidden><p></p><progress max="100"></progress><p>正在模拟处理，未调用云端服务。</p></div></dialog>
 <dialog id="help"><button data-i="x" title="关闭" onclick="help.close()"></button><h2>体验帧记</h2><p>点击蓝色时间戳回看视频。点开「转写原文」可搜索并定位原话。直接点击笔记修改内容，选中文字可以加粗。按 Ctrl + K 搜索历史笔记。</p><p>示例播放使用无声风景图片。内置笔记的修改保存在当前浏览器，导入的视频和对应笔记仅本次打开有效，请及时导出。</p><p>示例配图来自 Unsplash，图标来自 Lucide。</p></dialog>
+<dialog id="translationNotice"><button data-i="x" title="关闭" onclick="translationNotice.close()"></button><h2>开启双语字幕</h2><p>帧记会把当前视频的转写文本发送给你配置的笔记生成服务，以生成<span id="translationLanguageLabel">英语</span>译文。服务商可能按用量收费。正式版的译文保存方式将在实现前确认。</p><p class="prototype-note">当前是交互原型，不会发送文本或调用服务。确认后只显示模拟译文。</p><div class="dialog-actions"><button id="cancelTranslation">取消</button><button id="confirmTranslation" class="primary">继续并显示双语字幕</button></div></dialog>
 <div id="format"><button onclick="formatText('bold')"><b>B</b></button><button onclick="formatText('italic')"><em>I</em></button><button onclick="formatText('removeFormat')">清除格式</button></div>
 <div id="toast" role="status"></div>
 <div class="sr-announce" aria-live="assertive" aria-atomic="true" id="announce"></div>

@@ -554,6 +554,42 @@ video { width: 100%; height: 100%; display: block; object-fit: contain }
 
 #volume:hover { background: var(--s-hover) }
 
+.control > div { display: flex; align-items: center; gap: 8px }
+#subtitleMenuButton {
+  min-width: 30px; padding: 5px 6px; border: 1px solid var(--b-sub);
+  border-radius: var(--r-sm); color: var(--t-mid); font-size: 10px;
+  font-weight: 700; letter-spacing: -.4px; cursor: pointer;
+}
+#subtitleMenuButton:hover, #subtitleMenuButton[aria-expanded="true"] { color: var(--a-txt); background: var(--a-mute) }
+#subtitle {
+  position: absolute; z-index: 2; left: 8%; right: 8%; bottom: 50px;
+  display: flex; flex-direction: column; align-items: center; gap: 4px;
+  color: #fff; text-align: center; font-size: clamp(13px, 1.4vw, 17px);
+  line-height: 1.45; text-shadow: 0 1px 3px #000, 0 2px 8px #000;
+  pointer-events: none;
+}
+#subtitle[hidden] { display: none }
+#subtitle span { display: block; max-width: 100%; padding: 1px 7px; background: #10141bcc; border-radius: 3px; overflow-wrap: anywhere }
+#subtitleMenu {
+  position: absolute; z-index: 5; right: 10px; bottom: 54px; width: min(292px, calc(100% - 20px));
+  padding: 14px; border: 1px solid var(--b-str); border-radius: var(--r-lg);
+  color: var(--t-hi); background: var(--s-raised); box-shadow: 0 12px 34px #0003;
+}
+#subtitleMenu[hidden] { display: none }
+.subtitle-menu-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 8px; font-size: var(--fs-sm) }
+.subtitle-menu-head button { width: 28px; height: 28px; border-radius: var(--r-sm); color: var(--t-lo); cursor: pointer }
+.subtitle-menu-head button:hover { background: var(--s-hover); color: var(--t-hi) }
+.subtitle-option, .subtitle-language { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 9px 0; color: var(--t-mid); font-size: var(--fs-sm) }
+.subtitle-option input { accent-color: var(--a-def); width: 16px; height: 16px }
+.subtitle-language select { max-width: 116px; padding: 5px 7px; border: 1px solid var(--b-sub); border-radius: var(--r-sm); color: var(--t-hi); background: var(--s-raised) }
+.subtitle-default { width: 100%; margin-top: 5px; padding: 7px; border: 1px solid var(--b-sub); border-radius: var(--r-sm); color: var(--a-txt); font-size: var(--fs-xs); cursor: pointer }
+.subtitle-default:hover { background: var(--a-mute) }
+.subtitle-hint { margin: 7px 0 0; color: var(--t-lo); font-size: var(--fs-xs); line-height: 1.5 }
+#translationNotice .prototype-note { padding: 9px 11px; border-radius: var(--r-sm); background: var(--a-mute); color: var(--a-txt) }
+.dialog-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 20px }
+.dialog-actions button { padding: 8px 12px; border: 1px solid var(--b-sub); border-radius: var(--r-md); color: var(--t-mid); cursor: pointer }
+.dialog-actions .primary { border-color: transparent; color: #fff }
+
 /* ── Transcript toggle ───────────────────────────────────────── */
 #transcriptToggle {
   display: flex;
