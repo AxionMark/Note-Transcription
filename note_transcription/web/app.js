@@ -59,13 +59,11 @@ document.querySelectorAll("a.stamp").forEach((stamp) => {
 
 // 老项目没有 sentences，继续按片段成行，跳转精度回到 25 秒（工单 #7 的回退）
 function shape(data) {
-  const sentences = data.sentences || [];
+  const segments = (data.segments || []).map((item) => unitOf(item, "seg" + item.index));
+  const sentences = (data.sentences || []).map((item) => unitOf(item, "s" + item.id));
   bySentence = sentences.length > 0;
-  units = bySentence
-    ? sentences.map((item) => unitOf(item, "s" + item.id))
-    : (data.segments || []).map((item) => unitOf(item, "seg" + item.index));
-  rows = {};
-  units.forEach((unit) => (rows[unit.key] = unit));
+  units = bySentence ? sentences : segments;
+  rows = Object.fromEntries([...segments, ...sentences].map((unit) => [unit.key, unit]));
 }
 
 function unitOf(item, key) {
