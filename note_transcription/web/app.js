@@ -390,6 +390,70 @@ if (focusButton) {
   focusButton.addEventListener("click", () => setFocus(!document.body.classList.contains("focus")));
 }
 
+const languageLink = document.querySelector(".lang");
+if (id && languageLink) {
+  const switchStateKey = "nt-language-switch:" + id;
+  restoreLanguageSwitch(switchStateKey);
+  languageLink.addEventListener("click", (event) => {
+    if (event.defaultPrevented || event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+    const state = {lang: languageLink.pathname.split("/").pop(), time: clip?.currentTime};
+    if (view?.hidden && editor) state.draft = richEditor ? richEditor.innerHTML : editor.value;
+    try {
+      sessionStorage.setItem(switchStateKey, JSON.stringify(state));
+    } catch {
+      event.preventDefault();
+      show({status: "failed", stage: t("js.language_state_failed"), detail: "", log: []});
+    }
+  });
+}
+
+function restoreLanguageSwitch(key) {
+  let state;
+  try {
+    state = JSON.parse(sessionStorage.getItem(key));
+    if (state?.lang !== window.NT.lang) return;
+    sessionStorage.removeItem(key);
+  } catch {
+    return;
+  }
+  if (clip && Number.isFinite(state.time)) {
+    const seekBack = () => { clip.currentTime = state.time; };
+    if (clip.readyState) seekBack();
+    else clip.addEventListener("loadedmetadata", seekBack, {once: true});
+  }
+  if (editor && typeof state.draft === "string") {
+    if (richEditor) richEditor.replaceChildren(safeEditorDraft(state.draft));
+    else editor.value = state.draft;
+    setEditing(true);
+  }
+}
+
+function safeEditorDraft(html) {
+  const template = document.createElement("template");
+  template.innerHTML = html;
+  // Keep the editor's formatting and timestamp links without restoring executable markup.
+  for (const element of template.content.querySelectorAll("*")) {
+    if (/^(script|style)$/.test(element.localName)) {
+      element.remove();
+      continue;
+    }
+    if (element.namespaceURI !== "http://www.w3.org/1999/xhtml" ||
+        !/^(a|b|br|div|em|h[1-4]|i|li|ol|p|span|strong|ul)$/.test(element.localName)) {
+      element.replaceWith(...element.childNodes);
+      continue;
+    }
+    const stamp = element.matches("a.stamp") && element.getAttribute("href");
+    const points = element.matches("ul.points");
+    for (const name of element.getAttributeNames()) element.removeAttribute(name);
+    if (points) element.className = "points";
+    if (stamp && /^#(?:s|seg)-\d+$/.test(stamp)) {
+      element.className = "stamp";
+      element.setAttribute("href", stamp);
+    }
+  }
+  return template.content;
+}
+
 function setEditing(on) {
   view.hidden = on;
   editor.hidden = Boolean(richEditor) || !on;

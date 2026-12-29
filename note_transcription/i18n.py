@@ -473,6 +473,10 @@ COPY: dict[str, tuple[str, str]] = {
     "js.transcoding": ("转码中…", "Transcoding…"),
     "js.not_saved": ("没存上", "Not saved"),
     "js.no_response": ("本地服务没响应。", "The local server did not answer."),
+    "js.language_state_failed": (
+        "浏览器无法保留此页面的状态，暂未切换语言。",
+        "The browser could not preserve this page’s state, so the language stayed the same.",
+    ),
     "js.copy_done": ("已复制 Markdown", "Markdown copied"),
     "js.copy_failed": ("复制失败，请使用下载 Markdown", "Copy failed. Use Download Markdown instead."),
     "js.follow_on": ("关闭跟随", "Stop following"),
