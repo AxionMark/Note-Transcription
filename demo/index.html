@@ -55,8 +55,8 @@
 <h2><i data-i="sparkles"></i>AI 服务</h2>
 <label for="aiProvider">服务商<select id="aiProvider"><option value="siliconflow">硅基流动</option><option value="openai">OpenAI 兼容服务</option><option value="anthropic">Anthropic</option></select></label>
 <div class="settings-fields"><label for="aiModel">模型<input id="aiModel" type="text" value="FunAudioLLM/SenseVoiceSmall" autocomplete="off"></label><label for="aiBaseUrl">接口地址<input id="aiBaseUrl" type="url" value="https://api.siliconflow.cn/v1" autocomplete="off"></label><label for="aiApiKey">API Key<input id="aiApiKey" type="password" placeholder="sk-…" autocomplete="off"></label></div>
-<button id="saveAiSettings" class="primary">保存 AI 服务设置</button>
-<p class="settings-warning">原型只保存服务商、模型和接口地址。API Key 不会写入浏览器，也不会发起真实请求。</p>
+<div class="settings-actions"><button id="saveAiSettings" class="primary">保存 AI 服务设置</button><button id="testAiSettings">测试连接</button></div>
+<p class="settings-warning">API Key 会保存在当前浏览器的本地存储中，仅用于向你填写的服务商发起请求。不要在共享电脑上保存密钥。</p><p id="aiTestStatus" class="settings-status" role="status" aria-live="polite" hidden></p>
 </div>
 </main>
 <dialog id="importer"><button data-i="x" title="关闭" onclick="importer.close()"></button><h2>导入视频</h2>

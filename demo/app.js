@@ -55,9 +55,10 @@ const aiPresets={
  openai:{model:'gpt-4o-mini-transcribe',baseUrl:'https://api.openai.com/v1'},
  anthropic:{model:'claude-sonnet-5-6',baseUrl:'https://api.anthropic.com'}
 }
-let aiSaved={provider:'siliconflow',...aiPresets.siliconflow}
+let aiSaved={provider:'siliconflow',...aiPresets.siliconflow,apiKey:''}
 try{aiSaved={...aiSaved,...JSON.parse(localStorage.getItem('frame-ai-settings')||'{}')}}catch{}
 aiProvider.value=aiSaved.provider;aiModel.value=aiSaved.model;aiBaseUrl.value=aiSaved.baseUrl
+aiApiKey.value=aiSaved.apiKey||''
 function applyAiPreset(){
  const preset=aiPresets[aiProvider.value]
  if(!preset)return
@@ -65,10 +66,25 @@ function applyAiPreset(){
 }
 aiProvider.onchange=applyAiPreset
 $('#saveAiSettings').onclick=()=>{
- const config={provider:aiProvider.value,model:aiModel.value.trim(),baseUrl:aiBaseUrl.value.trim()}
+ const config={provider:aiProvider.value,model:aiModel.value.trim(),baseUrl:aiBaseUrl.value.trim(),apiKey:aiApiKey.value.trim()}
  if(!config.model||!config.baseUrl){notify('请填写模型和接口地址');return}
- try{localStorage.setItem('frame-ai-settings',JSON.stringify(config));aiSaved=config;aiApiKey.value='';notify('已保存 AI 服务设置 · 未发起请求')}
+ try{localStorage.setItem('frame-ai-settings',JSON.stringify(config));aiSaved=config;notify('已保存 AI 服务设置')}
  catch{notify('无法保存，请检查浏览器存储权限')}
+}
+$('#testAiSettings').onclick=async()=>{
+ const status=$('#aiTestStatus'),provider=aiProvider.value,model=aiModel.value.trim(),base=aiBaseUrl.value.trim().replace(/\/$/,'');
+ const apiKey=aiApiKey.value.trim();status.hidden=false;status.className='settings-status';status.textContent='正在测试连接…';
+ if(!model||!base||!apiKey){status.classList.add('error');status.textContent='请先填写模型、接口地址和 API Key';return}
+ const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),15000)
+ try{
+  const anthropic=provider==='anthropic',url=anthropic?base+'/messages':base+'/chat/completions'
+  const headers={'Content-Type':'application/json',...(anthropic?{'x-api-key':apiKey,'anthropic-version':'2023-06-01'}:{Authorization:'Bearer '+apiKey})}
+  const body=anthropic?{model,max_tokens:16,messages:[{role:'user',content:'Reply with OK only.'}]}:{model,max_tokens:16,messages:[{role:'user',content:'Reply with OK only.'}]}
+  const response=await fetch(url,{method:'POST',headers,body:JSON.stringify(body),signal:controller.signal})
+  if(!response.ok)throw new Error('HTTP '+response.status)
+  status.classList.add('success');status.textContent='连接成功，服务已返回响应。'
+ }catch(error){status.classList.add('error');status.textContent=error.name==='AbortError'?'连接超时，请检查地址和网络。':'连接失败：'+error.message}
+ finally{clearTimeout(timer)}
 }
 function showSettings(open){
  document.body.classList.remove('drawer')
