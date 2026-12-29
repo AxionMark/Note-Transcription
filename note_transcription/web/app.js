@@ -36,6 +36,13 @@ if (id) {
       shape(data);
       render("");
       if (clip) clip.addEventListener("timeupdate", () => follow(clip.currentTime));
+      if (clip && units.some((unit) => unit.words.length) && clip.requestVideoFrameCallback) {
+        const frame = () => {
+          if (source && source.open) follow(clip.currentTime);
+          clip.requestVideoFrameCallback(frame);
+        };
+        clip.requestVideoFrameCallback(frame);
+      }
     });
 }
 if (query) query.addEventListener("input", () => render(query.value));
@@ -67,7 +74,7 @@ function shape(data) {
 }
 
 function unitOf(item, key) {
-  return {key, seg: item.seg || item.index, start: item.start, end: item.end, text: item.text};
+  return {key, seg: item.seg || item.index, start: item.start, end: item.end, text: item.text, words: item.words || []};
 }
 
 function clock(seconds) {
@@ -86,35 +93,68 @@ function render(term) {
     li.hidden = Boolean(needle) && !unit.text.toLowerCase().includes(needle);
     li.dataset.key = unit.key;
     li.dataset.start = unit.start;
+    li.dataset.end = unit.end;
     if (bySentence && unit.seg !== previous) li.className = "head";
     previous = unit.seg;
     const stamp = document.createElement("b");
     stamp.className = "clock";
     stamp.textContent = clock(unit.start);
-    li.append(stamp, ...matches(unit.text, needle));
+    li.append(stamp, ...wordNodes(unit, needle));
     li.addEventListener("click", () => seek(unit));
     return li;
   });
   lines.replaceChildren(...items);
   const found = items.filter((item) => !item.hidden).length;
   if (hits) hits.textContent = needle ? t("js.hits", {found, total: units.length, unit: t(bySentence ? "js.hits_sentence" : "js.hits_chunk")}) : "";
+  if (clip) follow(clip.currentTime);
 }
 
-function matches(text, needle) {
+function wordNodes(unit, needle) {
+  const out = [];
+  let cursor = 0;
+  for (const word of unit.words) {
+    const at = unit.text.indexOf(word.text, cursor);
+    if (at < 0) continue;
+    out.push(...matches(unit.text.slice(cursor, at), needle, unit.text, cursor));
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "word";
+    button.dataset.start = word.start;
+    button.dataset.end = word.end;
+    button.title = t("js.word_seek", {time: clock(word.start)});
+    button.append(...matches(word.text, needle, unit.text, at));
+    button.addEventListener("click", (event) => {
+      event.stopPropagation();
+      seek(word);
+    });
+    out.push(button);
+    cursor = at + word.text.length;
+  }
+  out.push(...matches(unit.text.slice(cursor), needle, unit.text, cursor));
+  return out;
+}
+
+function matches(text, needle, whole = text, offset = 0) {
   if (!needle) return [document.createTextNode(text)];
   const out = [];
-  const lower = text.toLowerCase();
+  const lower = whole.toLowerCase();
   let at = 0;
+  let cursor = 0;
   for (;;) {
     const spot = lower.indexOf(needle, at);
-    if (spot < 0) break;
-    if (spot > at) out.push(document.createTextNode(text.slice(at, spot)));
-    const mark = document.createElement("mark");
-    mark.textContent = text.slice(spot, spot + needle.length);
-    out.push(mark);
+    if (spot < 0 || spot >= offset + text.length) break;
+    const start = Math.max(0, spot - offset);
+    const end = Math.min(text.length, spot + needle.length - offset);
+    if (end > 0) {
+      if (start > cursor) out.push(document.createTextNode(text.slice(cursor, start)));
+      const mark = document.createElement("mark");
+      mark.textContent = text.slice(start, end);
+      out.push(mark);
+      cursor = end;
+    }
     at = spot + needle.length;
   }
-  out.push(document.createTextNode(text.slice(at)));
+  out.push(document.createTextNode(text.slice(cursor)));
   return out;
 }
 
@@ -122,7 +162,7 @@ function seek(unit) {
   if (!clip || !unit) return;
   clip.currentTime = unit.start;
   clip.play();
-  follow(unit.start + 0.05);
+  follow(unit.start);
 }
 
 // 播放时高亮并定位正在说的那一句（没有句级数据时是那一段）
@@ -130,8 +170,11 @@ function follow(at) {
   if (!lines) return;
   let active = null;
   lines.querySelectorAll("li").forEach((line) => {
-    if (!line.hidden && Number(line.dataset.start) <= at + 0.4) active = line;
+    if (!line.hidden && Number(line.dataset.start) <= at && at < Number(line.dataset.end)) active = line;
     line.classList.remove("on");
+    line.querySelectorAll(".word").forEach((word) => {
+      word.classList.toggle("on", !line.hidden && Number(word.dataset.start) <= at && at < Number(word.dataset.end));
+    });
   });
   if (!active) return;
   active.classList.add("on");

@@ -76,6 +76,16 @@ COPY: dict[str, tuple[str, str]] = {
         "跳转对齐到片段起点，一段大约 25 秒，不是逐字时间。",
         "Jumps land on the start of a chunk (about 25 seconds), not on individual words.",
     ),
+    "precision.word": (
+        "可点击原文中的词语回看，词级时间来自转写服务；未提供有效词级时间的内容回退到句子或片段起点。",
+        "Click words in the transcript to replay them. Word times come from the transcription service;"
+        " content without valid word times falls back to sentence or chunk starts.",
+    ),
+    "cfg.bad_word_timestamps": (
+        "NT_ASR_WORD_TIMESTAMPS 只能填 0（关闭）或 1（开启）。",
+        "NT_ASR_WORD_TIMESTAMPS must be 0 (off) or 1 (on).",
+    ),
+    "js.word_seek": ("从 {time} 回看此词", "Replay this word from {time}"),
     "precision.sentence": (
         "跳转对齐到句子起点，时间由本地按字数和静音点推算，一段里能落到具体某一句；"
         "没有句级结果时自动回到片段起点。",

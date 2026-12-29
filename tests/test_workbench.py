@@ -295,6 +295,23 @@ class SentenceJumpTest(WorkbenchTest):
         self.assertEqual(payload["sentences"][1]["seg"], 1)
         self.assertIn("句子起点", payload["precision"])
 
+    def test_word_times_reach_the_browser_without_changing_old_note_exports(self):
+        transcript = json.loads(json.dumps(SENTENCE_SEGMENTS))
+        transcript["schema_version"] = 3
+        words = [{"text": "整体优于", "start": 0.2, "end": 1.5},
+                 {"text": "1214", "start": 2.0, "end": 3.0},
+                 {"text": "模型", "start": 4.0, "end": 5.0}]
+        transcript["segments"][0]["sentences"][0]["words"] = words
+        self.materialize(transcript=transcript, note=SENTENCE_NOTE)
+        payload = json.loads(self.text(f"/api/{PROJECT}"))
+        self.assertEqual(payload["sentences"][0]["words"], words)
+        self.assertIn("词级时间", payload["precision"])
+        self.assertIn("词级时间", self.text(f"/p/{PROJECT}"))
+        self.assertIn('data-sent="2"', self.text(f"/p/{PROJECT}"))
+        status, _, exported = self.get(f"/export/{PROJECT}")
+        self.assertEqual(status, 200)
+        self.assertEqual(exported.decode("utf-8"), SENTENCE_NOTE)
+
     def test_sentence_stamps_become_jump_targets(self):
         self.materialize(transcript=SENTENCE_SEGMENTS, note=SENTENCE_NOTE)
         body = self.text(f"/p/{PROJECT}")

@@ -53,13 +53,20 @@ def error_detail(payload: bytes) -> str:
     return compact if len(compact) <= MAX_MESSAGE_CHARS else compact[:MAX_MESSAGE_CHARS] + "…"
 
 
-def build_multipart(model: str, audio: bytes, filename: str, content_type: str) -> tuple[bytes, str]:
+def build_multipart(
+    model: str, audio: bytes, filename: str, content_type: str, word_timestamps: bool = False
+) -> tuple[bytes, str]:
     boundary = "----nt" + secrets.token_hex(16)
     parts = bytearray()
+    options = ""
+    if word_timestamps:
+        for name, value in (("response_format", "verbose_json"), ("timestamp_granularities[]", "word")):
+            options += f'--{boundary}\r\nContent-Disposition: form-data; name="{name}"\r\n\r\n{value}\r\n'
     parts += (
         f"--{boundary}\r\n"
         'Content-Disposition: form-data; name="model"\r\n\r\n'
         f"{model}\r\n"
+        f"{options}"
         f"--{boundary}\r\n"
         f'Content-Disposition: form-data; name="file"; filename="{filename}"\r\n'
         f"Content-Type: {content_type}\r\n\r\n"
@@ -113,15 +120,17 @@ def transcribe(
     backoff: float = 2.0,
     sleep=time.sleep,
     lang: str = DEFAULT,
-) -> str:
-    """把一段音频交给服务商，返回整理过的文本。"""
+    *,
+    with_words: bool = False,
+) -> str | dict:
+    """返回整理过的文本；流水线用 with_words 同时读取可选词时间，默认仍返回 str。"""
     if not provider.base_url.startswith(("http://", "https://")):
         raise AsrError(t("net.url", lang, url=provider.base_url))
     if not api_key:
         raise AsrError(t("asr.no_key", lang))
 
     url = provider.base_url.rstrip("/") + "/audio/transcriptions"
-    body, boundary = build_multipart(provider.model, audio, filename, content_type)
+    body, boundary = build_multipart(provider.model, audio, filename, content_type, provider.word_timestamps)
     payload: dict = {}
     for attempt in range(1, attempts + 1):
         try:
@@ -138,4 +147,7 @@ def transcribe(
     text = payload["text"]
     if not isinstance(text, str):
         raise AsrError(t("asr.text_type", lang, type=type(text).__name__))
-    return clean_text(text)
+    text = clean_text(text)
+    if with_words:
+        return {"text": text, "words": payload.get("words") if provider.word_timestamps else None}
+    return text

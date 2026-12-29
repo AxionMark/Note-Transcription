@@ -44,6 +44,7 @@ class FakeAsr:
         self.requests: list[dict] = []
         self.fail_from: int | None = None
         self.reply: str | None = None
+        self.words: list | None = None
         self.active = 0
         self.peak = 0
         self.lock = threading.Lock()
@@ -93,6 +94,8 @@ class Handler(BaseHTTPRequestHandler):
                     "filename": fields["file"].get_param("filename", header="content-disposition"),
                     "mime": fields["file"].get_content_type(),
                     "audio": fields["file"].get_content(),
+                    "response_format": field("response_format").get_content().strip() if field("response_format") else None,
+                    "granularity": field("timestamp_granularities[]").get_content().strip() if field("timestamp_granularities[]") else None,
                 }
             )
             index = len(FAKE.requests)
@@ -100,7 +103,10 @@ class Handler(BaseHTTPRequestHandler):
             if FAKE.fail_from is not None and index >= FAKE.fail_from:
                 self._respond(503, {"message": "模拟限流故障"})
                 return
-            self._respond(200, {"text": FAKE.reply or f"第{index}段 转写结果"})
+            payload = {"text": FAKE.reply or f"第{index}段 转写结果"}
+            if FAKE.words is not None:
+                payload["words"] = FAKE.words
+            self._respond(200, payload)
         finally:
             FAKE.leave()
 
@@ -253,6 +259,58 @@ class TranscribeTest(unittest.TestCase):
             sorted(f"第{index}段 转写结果" for index in range(1, len(FAKE.requests) + 1)),
         )
         self.assertGreaterEqual(FAKE.peak, 2, "并发上传没有真的并发")
+
+    def test_opt_in_word_times_survive_chunk_offsets_and_cached_reopen(self):
+        video = self.material(rounds=6)
+        FAKE.reply = "先看选型。再看部署。"
+        FAKE.words = [
+            {"word": "先看", "start": 0.4, "end": 1.0},
+            {"word": "选型", "start": 1.1, "end": 1.7},
+            {"word": "再看", "start": 3.3, "end": 3.7},
+            {"word": "部署", "start": 4.0, "end": 4.7},
+        ]
+        path = open_project(video, self.tmp).root / "transcript.json"
+        with mock.patch.dict(os.environ, {"NT_ASR_WORD_TIMESTAMPS": "1"}):
+            code, text = self.cli("transcribe", str(video))
+            self.assertEqual(code, 0, text)
+            transcript = json.loads(path.read_text(encoding="utf-8"))
+            self.assertEqual(transcript["schema_version"], 3)
+            self.assertGreater(len(transcript["segments"]), 1)
+            for seg in transcript["segments"]:
+                self.assertEqual(seg["text"], FAKE.reply)
+                self.assertEqual(seg["sentences"][0]["start"], round(seg["start"] + 0.4, 3))
+                self.assertEqual(seg["sentences"][1]["words"][-1],
+                                 {"text": "部署", "start": round(seg["start"] + 4.0, 3), "end": round(seg["start"] + 4.7, 3)})
+            sent = len(FAKE.requests)
+            self.assertTrue(all(r["response_format"] == "verbose_json" and r["granularity"] == "word" for r in FAKE.requests))
+            code, text = self.cli("transcribe", str(video))
+            self.assertEqual(code, 0, text)
+            self.assertEqual(len(FAKE.requests), sent, "重开不应重新上传已缓存的词级结果")
+            self.assertEqual(json.loads(path.read_text(encoding="utf-8"))["segments"], transcript["segments"])
+        with mock.patch.dict(os.environ, {"NT_ASR_WORD_TIMESTAMPS": "0"}):
+            code, text = self.cli("transcribe", str(video))
+        self.assertEqual(code, 0, text)
+        self.assertEqual(json.loads(path.read_text(encoding="utf-8"))["schema_version"], 2)
+        self.assertEqual(len(FAKE.requests), sent * 2)
+        self.assertTrue(all(r["response_format"] is None and r["granularity"] is None for r in FAKE.requests[sent:]))
+
+    def test_missing_invalid_or_incomplete_word_times_fall_back_without_losing_text(self):
+        video = self.material(rounds=1)
+        FAKE.reply = "先看选型。"
+        invalid = [None, [], [{"word": "先看选型", "start": 3, "end": 2}],
+                   [{"word": "先看选型", "start": 0, "end": 99}],
+                   [{"word": "先看选型", "start": float("nan"), "end": 2}],
+                   [{"word": "先看", "start": 0, "end": 1}]]
+        with mock.patch.dict(os.environ, {"NT_ASR_WORD_TIMESTAMPS": "1"}):
+            for words in invalid:
+                with self.subTest(words=words):
+                    FAKE.words = words
+                    code, text = self.cli("transcribe", str(video), "--force")
+                    self.assertEqual(code, 0, text)
+                    result = json.loads((open_project(video, self.tmp).root / "transcript.json").read_text(encoding="utf-8"))
+                    self.assertEqual(result["schema_version"], 2)
+                    self.assertEqual(result["segments"][0]["text"], FAKE.reply)
+                    self.assertNotIn("words", result["segments"][0]["sentences"][0])
 
     def test_chunk_seek_lands_at_the_right_time(self):
         # 前 10 秒有声、后 10 秒静音，取错位置的话时间戳会整体偏移。

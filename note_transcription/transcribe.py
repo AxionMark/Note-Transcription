@@ -210,6 +210,8 @@ def chunk_bytes(audio: Path, chunk: Chunk, fmt: ChunkFormat, lang: str = DEFAULT
 
 def _signature(provider: Provider, audio: Path, fmt: ChunkFormat, lang: str = DEFAULT) -> str:
     settings = (provider.base_url, provider.model, fmt.name)
+    if provider.word_timestamps:
+        settings += ("word-timestamps",)
     digest = hashlib.sha256(repr(settings).encode("utf-8") + b"\0")
     try:
         with audio.open("rb") as stream:
@@ -220,18 +222,23 @@ def _signature(provider: Provider, audio: Path, fmt: ChunkFormat, lang: str = DE
     return digest.hexdigest()
 
 
-def _load_cache(project: Project, signature: str, plan: list) -> dict[int, str]:
+def _load_cache(project: Project, signature: str, plan: list) -> dict[int, dict]:
     cache = project.read_json(CACHE_FILE)
     if not cache or cache.get("signature") != signature or cache.get("plan") != plan:
         return {}
     done = cache.get("chunks") or {}
-    return {int(key): value for key, value in done.items() if isinstance(value, str)}
+    return {
+        int(key): {"text": value, "words": None} if isinstance(value, str) else value
+        for key, value in done.items()
+        if isinstance(value, str) or (isinstance(value, dict) and isinstance(value.get("text"), str))
+    }
 
 
-def _save_cache(project: Project, signature: str, plan: list, done: dict[int, str]) -> None:
+def _save_cache(project: Project, signature: str, plan: list, done: dict[int, dict]) -> None:
     project.write_json(
         CACHE_FILE,
-        {"signature": signature, "plan": plan, "chunks": {str(k): v for k, v in sorted(done.items())}},
+        {"signature": signature, "plan": plan,
+         "chunks": {str(k): v if v.get("words") else v["text"] for k, v in sorted(done.items())}},
     )
 
 
@@ -274,7 +281,7 @@ def run(
         on_plan(planned)
     spans = [[chunk.start, chunk.end] for chunk in chunks]
     signature = _signature(provider, audio, fmt, lang)
-    done: dict[int, str] = {} if force else _load_cache(project, signature, spans)
+    done: dict[int, dict] = {} if force else _load_cache(project, signature, spans)
 
     stats = Stats(total=len(chunks))
     lock = threading.Lock()
@@ -302,15 +309,15 @@ def run(
             return
         try:
             data = chunk_bytes(audio, chunk, fmt, lang)
-            text = asr.transcribe(
-                provider, api_key, data, f"chunk{fmt.suffix}", fmt.mime, lang=lang
+            response = asr.transcribe(
+                provider, api_key, data, f"chunk{fmt.suffix}", fmt.mime, lang=lang, with_words=True
             )
         except (TranscribeError, asr.AsrError, OSError) as exc:
             abort.set()
             errors.append(t("tr.failed_chunk", lang, index=chunk.index, total=stats.total, exc=exc))
             return
         with lock:
-            done[chunk.index] = text
+            done[chunk.index] = response
             stats.uploaded += 1
             stats.bytes_sent += len(data)
             _save_cache(project, signature, spans, done)
@@ -326,14 +333,15 @@ def run(
 
     stats.elapsed_seconds = round(time.monotonic() - started, 1)
     sentences = number_sentences(
-        [(chunk.start, chunk.end, done[chunk.index]) for chunk in chunks], list(planned.gaps)
+        [(chunk.start, chunk.end, done[chunk.index]["text"]) for chunk in chunks], list(planned.gaps),
+        [done[chunk.index].get("words") for chunk in chunks],
     )
     by_chunk: dict[int, list] = {chunk.index: [] for chunk in chunks}
     for sentence in sentences:
         by_chunk[sentence["seg"]].append(sentence)
     segments = []
     for chunk in chunks:
-        text = done[chunk.index]
+        text = done[chunk.index]["text"]
         if not text:
             stats.empty += 1
         segments.append({"index": chunk.index, "start": chunk.start, "end": chunk.end,
@@ -341,14 +349,14 @@ def run(
                          "sentences": by_chunk[chunk.index]})
 
     payload = {
-        "schema_version": 2,
+        "schema_version": 3 if any(s.get("words") for s in sentences) else 2,
         "id": project.root.name,
         "created_at": now_stamp(),
         "provider": {"label": provider.label, "model": provider.model, "base_url": provider.base_url},
         "upload": {"format": fmt.name, "bytes_per_second": fmt.bytes_per_second},
         "audio": {"file": AUDIO_FILE, "size_bytes": audio.stat().st_size,
                   "sample_rate": SAMPLE_RATE, "duration_seconds": planned.duration},
-        # 句级时间由本地推导（工单 #7）：静音吸附超过 MAX_ALIGN_PULL 就退回按字数推算。
+        # 未取得有效词时间时，句级边界仍按本地字数和静音推导。
         "alignment": {"sentences": len(sentences), "max_pull_seconds": align.MAX_ALIGN_PULL},
         "segments": segments,
         "stats": asdict(stats),

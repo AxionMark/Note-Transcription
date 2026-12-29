@@ -20,6 +20,7 @@ class Provider:
     max_seconds: int
     # 服务商名字不参与翻译逻辑，只多带一个英文名给英文界面用。
     label_en: str = ""
+    word_timestamps: bool = False
 
 
 DEFAULT_PROVIDER = Provider(
@@ -172,6 +173,10 @@ def load_provider(base_dir: Path, cwd: Path | None = None, lang: str = DEFAULT) 
     model, _ = setting("NT_ASR_MODEL", base_dir, cwd)
     if model:
         provider = replace(provider, model=model)
+    words, _ = setting("NT_ASR_WORD_TIMESTAMPS", base_dir, cwd, lang)
+    if words not in (None, "0", "1"):
+        raise ValueError(t("cfg.bad_word_timestamps", lang))
+    provider = replace(provider, word_timestamps=words == "1")
     return provider
 
 

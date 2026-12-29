@@ -561,13 +561,17 @@ def api_payload(project: Project, lang: str = i18n.DEFAULT) -> dict:
                         "start": float(item.get("start", 0.0)),
                         "end": float(item.get("end", 0.0)),
                         "text": str(item.get("text", "")),
+                        **({"words": item["words"]} if item.get("words") else {}),
                     }
                 )
     return {
         "id": project.root.name,
         "segments": segments,
         "sentences": sentences,
-        "precision": _copy("precision.sentence" if sentences else "precision.chunk", lang),
+        "precision": _copy(
+            "precision.word" if any(s.get("words") for s in sentences)
+            else "precision.sentence" if sentences else "precision.chunk", lang
+        ),
     }
 
 

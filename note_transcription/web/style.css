@@ -9,6 +9,23 @@
   --accent-soft: #ddeaf9;
 }
 
+#lines .word {
+  display: inline;
+  border: 0;
+  padding: 0 1px;
+  margin: 0;
+  font: inherit;
+  color: inherit;
+  background: transparent;
+  cursor: pointer;
+}
+
+#lines .word:hover, #lines .word:focus-visible, #lines .word.on {
+  background: var(--accent);
+  color: #fff;
+  border-radius: 3px;
+}
+
 * {
   box-sizing: border-box;
 }
