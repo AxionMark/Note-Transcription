@@ -49,6 +49,27 @@ defaultLanguage.innerHTML=subtitleLanguage.innerHTML
 try{defaultLanguage.value=localStorage.getItem(languageKey)}catch{}
 if(!defaultLanguage.value)defaultLanguage.value='en'
 let savedLanguage=defaultLanguage.value
+const aiProvider=$('#aiProvider'),aiModel=$('#aiModel'),aiBaseUrl=$('#aiBaseUrl'),aiApiKey=$('#aiApiKey')
+const aiPresets={
+ siliconflow:{model:'FunAudioLLM/SenseVoiceSmall',baseUrl:'https://api.siliconflow.cn/v1'},
+ openai:{model:'gpt-4o-mini-transcribe',baseUrl:'https://api.openai.com/v1'},
+ anthropic:{model:'claude-sonnet-5-6',baseUrl:'https://api.anthropic.com'}
+}
+let aiSaved={provider:'siliconflow',...aiPresets.siliconflow}
+try{aiSaved={...aiSaved,...JSON.parse(localStorage.getItem('frame-ai-settings')||'{}')}}catch{}
+aiProvider.value=aiSaved.provider;aiModel.value=aiSaved.model;aiBaseUrl.value=aiSaved.baseUrl
+function applyAiPreset(){
+ const preset=aiPresets[aiProvider.value]
+ if(!preset)return
+ aiModel.value=preset.model;aiBaseUrl.value=preset.baseUrl
+}
+aiProvider.onchange=applyAiPreset
+$('#saveAiSettings').onclick=()=>{
+ const config={provider:aiProvider.value,model:aiModel.value.trim(),baseUrl:aiBaseUrl.value.trim()}
+ if(!config.model||!config.baseUrl){notify('请填写模型和接口地址');return}
+ try{localStorage.setItem('frame-ai-settings',JSON.stringify(config));aiSaved=config;aiApiKey.value='';notify('已保存 AI 服务设置 · 未发起请求')}
+ catch{notify('无法保存，请检查浏览器存储权限')}
+}
 function showSettings(open){
  document.body.classList.remove('drawer')
  $('main').hidden=$('aside').hidden=open

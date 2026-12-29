@@ -25,7 +25,7 @@
 <div class="subtitle-menu-head"><strong>字幕与视频设置</strong><button id="closeSubtitleMenu" aria-label="关闭设置">×</button></div>
 <label class="subtitle-option"><span>显示原文字幕</span><input id="originalSubtitleToggle" type="checkbox"></label>
 <label class="subtitle-option"><span>双语字幕</span><input id="translatedSubtitleToggle" type="checkbox"></label>
-<label class="subtitle-language">当前翻译语言<select id="subtitleLanguage"><option value="en">英语</option><option value="ja">日语</option><option value="ko">韩语</option><option value="zh">简体中文</option></select></label>
+<label class="subtitle-language">当前翻译语言<select id="subtitleLanguage"><option value="en">英语</option><option value="zh">简体中文</option></select></label>
 <button id="saveSubtitleDefault" class="subtitle-default">将当前语言设为默认</button><p class="subtitle-hint">切换视频后回到默认语言。</p>
 </section>
 </div>
@@ -52,6 +52,11 @@
 <label for="settingsSubtitleLanguage">默认翻译语言<select id="settingsSubtitleLanguage"></select></label>
 <p>开启双语字幕时使用此语言。你可以在播放器的 CC 菜单里临时切换，打开其他视频时会恢复默认值。</p>
 <small><i data-i="check-check"></i>自动保存在此浏览器中</small>
+<h2><i data-i="sparkles"></i>AI 服务</h2>
+<label for="aiProvider">服务商<select id="aiProvider"><option value="siliconflow">硅基流动</option><option value="openai">OpenAI 兼容服务</option><option value="anthropic">Anthropic</option></select></label>
+<div class="settings-fields"><label for="aiModel">模型<input id="aiModel" type="text" value="FunAudioLLM/SenseVoiceSmall" autocomplete="off"></label><label for="aiBaseUrl">接口地址<input id="aiBaseUrl" type="url" value="https://api.siliconflow.cn/v1" autocomplete="off"></label><label for="aiApiKey">API Key<input id="aiApiKey" type="password" placeholder="sk-…" autocomplete="off"></label></div>
+<button id="saveAiSettings" class="primary">保存 AI 服务设置</button>
+<p class="settings-warning">原型只保存服务商、模型和接口地址。API Key 不会写入浏览器，也不会发起真实请求。</p>
 </div>
 </main>
 <dialog id="importer"><button data-i="x" title="关闭" onclick="importer.close()"></button><h2>导入视频</h2>
