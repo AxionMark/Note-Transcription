@@ -460,6 +460,7 @@ def index_html(base_dir: Path, lang: str = i18n.DEFAULT, view: str = "notes") ->
         f'<div id="history-empty" class="empty" hidden>{_copy("index.empty", lang)}</div>{body}</main>',
         lang,
         nav_view=view,
+        body_class="index-page",
     )
 
 
@@ -481,6 +482,10 @@ def _desk_banner(lang: str) -> str:
 def page_html(project: Project, lang: str = i18n.DEFAULT) -> str:
     summary = summarize(project, lang)
     precision = api_payload(project, lang)["precision"]
+    header_export = (
+        f'<a class="header-export" href="/export/{summary["id"]}">{_copy("tools.export", lang)}</a>'
+        if summary["note_source"] else ""
+    )
     note = ""
     if summary["note_html"]:
         note = summary["note_html"]
@@ -490,7 +495,7 @@ def page_html(project: Project, lang: str = i18n.DEFAULT) -> str:
         note = f'<p class="empty">{_copy("project.empty_transcript", lang)}</p>'
     head = (
         f'<header><a href="/">{_copy("index.title", lang)}</a><i>/</i><b>{escape(summary["name"])}</b>'
-        f'<span>{summary["duration_text"]}</span>{_lang_link(lang)}</header>'
+        f'<span>{summary["duration_text"]}</span>{header_export}{_lang_link(lang)}</header>'
         '<div class="run"><div class="steps">'
         f'<button data-step="prepare">{_copy("step.prepare", lang)}</button>'
         f'<button data-step="transcribe">{_copy("step.transcribe", lang)}</button>'
@@ -535,6 +540,7 @@ def page_html(project: Project, lang: str = i18n.DEFAULT) -> str:
         "</details>"
         f"</section><section class=\"note\">{tools}<div id=\"view\">{note}</div></section></main>",
         lang,
+        body_class="reader-page",
     )
 
 
@@ -680,7 +686,13 @@ def _lang_link(lang: str) -> str:
     return f'<a class="lang" href="/lang/{other}" rel="nofollow">{_copy("lang.link", lang)}</a>'
 
 
-def _shell(title: str, body: str, lang: str = i18n.DEFAULT, nav_view: str = "notes") -> str:
+def _shell(
+    title: str,
+    body: str,
+    lang: str = i18n.DEFAULT,
+    nav_view: str = "notes",
+    body_class: str = "",
+) -> str:
     chosen = i18n.resolve(lang)
     data = {"lang": chosen, "copy": i18n.client_copy(chosen)}
     if DESKTOP is not None:
@@ -705,6 +717,6 @@ def _shell(title: str, body: str, lang: str = i18n.DEFAULT, nav_view: str = "not
         f'<!doctype html><html lang="{ATTRS[chosen]}"><head><meta charset="utf-8">'
         '<meta name="viewport" content="width=device-width,initial-scale=1">'
         f"<title>{escape(title)}</title><link rel=\"stylesheet\" href=\"/static/style.css\">"
-        f"</head><body>{sidebar}<div class=\"app-main\">{body}</div><script>window.NT={boot};</script>"
+        f'</head><body class="{escape(body_class)}">{sidebar}<div class="app-main">{body}</div><script>window.NT={boot};</script>'
         '<script src="/static/app.js"></script></body></html>'
     )

@@ -312,6 +312,17 @@ class SentenceJumpTest(WorkbenchTest):
         self.assertEqual(status, 200)
         self.assertEqual(exported.decode("utf-8"), SENTENCE_NOTE)
 
+    def test_reader_layout_keeps_export_in_header_and_scrolls_note_column(self):
+        self.materialize(transcript=SENTENCE_SEGMENTS, note=SENTENCE_NOTE)
+        body = self.text(f"/p/{PROJECT}")
+        self.assertIn('<body class="reader-page">', body)
+        self.assertIn(f'class="header-export" href="/export/{PROJECT}"', body)
+        self.assertIn("下载 Markdown", body)
+        css = (Path(workbench.__file__).parent / "web" / "style.css").read_text(encoding="utf-8")
+        self.assertIn("grid-template-columns: 46fr 54fr", css)
+        self.assertIn(".note > #view", css)
+        self.assertIn("overflow: auto", css)
+
     def test_sentence_stamps_become_jump_targets(self):
         self.materialize(transcript=SENTENCE_SEGMENTS, note=SENTENCE_NOTE)
         body = self.text(f"/p/{PROJECT}")
