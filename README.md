@@ -145,7 +145,7 @@ NT_ASR_MODEL=FunAudioLLM/SenseVoiceSmall
 ## 开发
 
 ```bash
-python -m unittest discover -s tests    # 207 项，全标准库，跑约 2 分 30 秒
+python -m unittest discover -s tests -v
 ```
 
 `demo/index.html` 是最早的静态交互稿，现在的行为以本文档和代码为准。设计取舍见 [docs/决策记录.md](docs/决策记录.md)，接手须知见 [docs/交接文档.md](docs/交接文档.md)。
