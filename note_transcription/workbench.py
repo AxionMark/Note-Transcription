@@ -622,7 +622,7 @@ def page_html(project: Project, lang: str = i18n.DEFAULT) -> str:
             f'<button id="save" hidden>{_copy("tools.save", lang)}</button>'
             f'<button id="copy">{_copy("tools.copy", lang)}</button>'
             f'<a href="/export/{summary["id"]}">{_copy("tools.export", lang)}</a>'
-            f'<button id="focus">{_copy("tools.focus", lang)}</button>'
+            f'<button id="focus" aria-pressed="false">{_copy("tools.focus", lang)}</button>'
             "</div>"
             f'<div id="format" hidden><button id="bold" type="button">{_copy("tools.bold", lang)}</button><button id="italic" type="button">{_copy("tools.italic", lang)}</button></div>'
             f'<textarea id="editor" hidden spellcheck="false">{escape(summary["note_source"])}</textarea>'

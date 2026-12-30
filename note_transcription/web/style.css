@@ -1186,20 +1186,6 @@ video {
   font-size: 12px;
 }
 
-body.focus .player {
-  display: none;
-}
-
-body.focus .split {
-  grid-template-columns: minmax(0, 1fr);
-}
-
-body.focus .note {
-  border-left: 0;
-  padding-left: 0;
-  max-width: 720px;
-}
-
 
 @media (max-width: 1100px) {
   .sidebar {
@@ -1274,3 +1260,39 @@ body.focus .note {
 body.sidebar-drawer-open { overflow: hidden; }
 .note, .player { overflow-wrap: anywhere; }
 .list b { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+
+/* 专注阅读模式：隐藏侧栏、顶栏、处理工具与播放器，正文居中限宽（工单 #21） */
+body.focus .sidebar,
+body.focus .sidebar-shade,
+body.focus .app-main > header,
+body.focus #process-tools,
+body.focus .player {
+  display: none;
+}
+
+body.focus .split {
+  display: block;
+  max-width: min(68ch, calc(100vw - 48px));
+  width: 100%;
+  margin: 0 auto;
+  padding: 20px 0 40px;
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+}
+
+body.focus .note {
+  max-width: none;
+  width: 100%;
+  padding-left: 0;
+  border-left: 0;
+  overflow: visible;
+}
+
+body.focus .note > #view {
+  overflow: visible;
+  width: 100%;
+  max-width: none;
+  margin: 0;
+  padding-right: 0;
+}

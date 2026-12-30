@@ -175,9 +175,11 @@ function matches(text, needle, whole = text, offset = 0) {
 }
 
 function seek(unit) {
-  if (!clip || !unit) return;
+  if (!unit || !clip) return;
+  if (document.body.classList.contains("focus")) setFocus(false);
   clip.currentTime = unit.start;
-  clip.play();
+  const playing = clip.play();
+  if (playing && playing.catch) playing.catch(() => {});
   follow(unit.start);
 }
 
@@ -1302,11 +1304,46 @@ function outline() {
   if (tools) tools.after(nav);
 }
 
+let focusSavedViewScroll = 0;
+let focusSavedWindowScroll = 0;
+
 function setFocus(on) {
-  document.body.classList.toggle("focus", on);
-  localStorage.setItem("nt-focus", on ? "on" : "off");
-  focusButton.textContent = t(on ? "js.focus_on" : "js.focus_off");
+  const enabled = Boolean(on);
+  const wasFocus = document.body.classList.contains("focus");
+  if (enabled && !wasFocus) {
+    focusSavedViewScroll = view ? view.scrollTop : 0;
+    focusSavedWindowScroll = window.scrollY;
+  }
+  document.body.classList.toggle("focus", enabled);
+  localStorage.setItem("nt-focus", enabled ? "on" : "off");
+  if (focusButton) {
+    focusButton.textContent = t(enabled ? "js.focus_on" : "js.focus_off");
+    focusButton.setAttribute("aria-pressed", String(enabled));
+  }
+  if (!enabled && wasFocus) {
+    const restore = () => {
+      if (view) view.scrollTop = focusSavedViewScroll;
+      if (window.scrollY !== focusSavedWindowScroll) window.scrollTo(0, focusSavedWindowScroll);
+    };
+    restore();
+    requestAnimationFrame(restore);
+    const active = document.activeElement;
+    if (focusButton && (!active || !active.getClientRects().length)) focusButton.focus({ preventScroll: true });
+  }
 }
+
+// Esc 优先级：已打开的对话框 > 窄屏抽屉 > 退出专注（捕获阶段拦截，避免一次 Esc 连退两层）
+document.addEventListener("keydown", (event) => {
+  if (event.key !== "Escape" || !document.body.classList.contains("focus")) return;
+  if (document.querySelector("dialog[open]")) return;
+  event.preventDefault();
+  event.stopPropagation();
+  if (document.body.classList.contains("sidebar-drawer-open")) {
+    closeDrawer();
+    return;
+  }
+  setFocus(false);
+}, true);
 
 // 导入完成跳转到新项目时自动尝试播放一次；一次性标记，手动刷新不触发
 if (clip && id) {
