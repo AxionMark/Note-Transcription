@@ -908,6 +908,22 @@ COPY: dict[str, tuple[str, str]] = {
     "js.trans_generating": ("正在请求笔记生成服务生成临时译文…", "Requesting temporary translations from the note service..."),
     "js.trans_ready": ("译文已生成（只保留在本次页面打开期间）。", "Translations ready (kept only while this page stays open)."),
     "js.trans_cached": ("已复用本次打开已缓存的译文，未重新发送文本。", "Reused translations cached in this session; nothing was re-sent."),
+    "settings.trans_pref_section": ("播放与字幕", "Playback & subtitles"),
+    "settings.trans_pref_label": ("默认翻译语言", "Default caption language"),
+    "settings.trans_pref_hint": (
+        "开启双语字幕时使用此语言。在播放器 CC 菜单临时切换只影响当前视频，打开其他视频会恢复此默认值。",
+        "Used when generating translated captions. Temporary switches in the player CC menu only affect the current video; opening another video restores this default.",
+    ),
+    "settings.trans_pref_storage_hint": (
+        "只在此浏览器保存语言代码偏好，不保存任何译文。",
+        "Only this language code preference is saved in this browser, never any translations.",
+    ),
+    "cc.set_default_lang": ("将当前语言设为默认", "Set current language as default"),
+    "js.trans_pref_saved": ("已更新默认翻译语言", "Default caption language updated"),
+    "js.trans_pref_failed": (
+        "无法保存浏览器偏好，请检查浏览器存储权限；临时切换语言仍可用。",
+        "Could not save browser preference (check browser storage permission). Temporary language switching still works.",
+    ),
 }
 
 

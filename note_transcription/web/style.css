@@ -1921,3 +1921,31 @@ button.cc-retry {
 .trans-confirm-lines li { margin: 7px 0; }
 
 #cc-trans-lang { max-width: 142px; }
+
+/* 工单 #34：默认翻译语言在设置页与 CC 菜单共享 */
+#settings-trans-pref-card { margin-top: 0; margin-bottom: 22px; }
+#settings-trans-pref-card h3 { margin-bottom: 12px; }
+.pref-select-row { white-space: nowrap; gap: 8px; }
+#settings-trans-lang {
+  max-width: 176px;
+  padding: 6px 10px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: #fff;
+  font: inherit;
+}
+
+button.cc-save-default {
+  margin-top: 2px;
+  padding: 5px 11px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: #fff;
+  color: #1e3a5f;
+  font-size: 12px;
+  cursor: pointer;
+}
+button.cc-save-default:hover { border-color: var(--link); color: var(--link); }
+
+.pref-status[hidden] { display: none !important; }
+.pref-status.success { background: #f0fdf4; color: #15803d; }

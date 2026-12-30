@@ -2512,3 +2512,82 @@ if (ccButton && ccMenu) {
     void openConfirmOrFail(ccTransLang.value || activeTransLang);
   });
 })();
+
+// #34 默认翻译语言：设置页与 CC 菜单共享同一 localStorage 键（只存 'en'/'zh'），临时切换不写存储。
+(() => {
+  const PREF_KEY = "nt-subtitle-default-lang";
+  const settingsSelect = document.getElementById("settings-trans-lang");
+  const settingsStatus = document.getElementById("settings-trans-pref-status");
+  const ccSaveBtn = document.getElementById("cc-save-default-lang");
+  const ccPrefStatus = document.getElementById("cc-pref-status");
+  const openSettingsLink = document.getElementById("open-settings");
+  let lastSavedLang = "en";
+
+  const validLang = (v) => (v === "zh" || v === "en" ? v : null);
+
+  function readStoredDefault() {
+    try {
+      const v = validLang(window.localStorage.getItem(PREF_KEY));
+      if (v) return v;
+    } catch {
+      // localStorage 被禁用时返回默认，不抛错
+    }
+    return "en";
+  }
+
+  function showPrefFeedback(el, message, ok) {
+    if (!el) return;
+    el.hidden = !message;
+    el.textContent = message || "";
+    el.classList.toggle("error", Boolean(message && !ok));
+    el.classList.toggle("success", Boolean(message && ok));
+    if (message && el === ccPrefStatus && ccMenu && !ccMenu.hidden) {
+      ccMenu.scrollTop = Math.max(0, el.offsetTop + el.offsetHeight - ccMenu.clientHeight + 10); // 只滚菜单内部让提示与按钮露出
+    }
+  }
+
+  function initFromStored() {
+    const def = readStoredDefault();
+    lastSavedLang = def;
+    activeTransLang = def; // 只影响本会话目标语言变量；不开字幕、不发请求、不改界面语言
+    if (ccTransLang) ccTransLang.value = def;
+    if (settingsSelect) settingsSelect.value = def;
+  }
+
+  function saveDefault(lang, source) {
+    if (!validLang(lang)) return false;
+    try {
+      window.localStorage.setItem(PREF_KEY, lang); // 只写语言代码这一个键，不存任何译文
+    } catch {
+      lastSavedLang = readStoredDefault();
+      if (settingsSelect) settingsSelect.value = lastSavedLang; // 设置页下拉回到上次成功保存的值
+      showPrefFeedback(source === "cc" ? ccPrefStatus : settingsStatus, t("js.trans_pref_failed"), false);
+      return false; // 临时切换走 #33 的 change 处理（纯内存），完全不受影响
+    }
+    lastSavedLang = lang;
+    activeTransLang = lang;
+    if (ccTransLang) ccTransLang.value = lang;
+    if (settingsSelect) settingsSelect.value = lang;
+    if (bilingualCaptionOn) renderOriginalSubtitle(); // 有缓存才读缓存，绝不发请求
+    const targetStatus = source === "cc" ? ccPrefStatus : settingsStatus;
+    showPrefFeedback(targetStatus, t("js.trans_pref_saved"), true);
+    return true;
+  }
+
+  initFromStored();
+
+  settingsSelect?.addEventListener("change", () => saveDefault(settingsSelect.value, "settings"));
+  ccSaveBtn?.addEventListener("click", () => saveDefault(ccTransLang ? ccTransLang.value : activeTransLang, "cc"));
+
+  // 打开设置时同步显示存储里的默认值（不改动当前视频的临时语言状态）
+  openSettingsLink?.addEventListener("click", () => {
+    const def = readStoredDefault();
+    lastSavedLang = def;
+    if (settingsSelect) settingsSelect.value = def;
+  });
+  window.addEventListener("storage", (event) => {
+    if (event.key !== PREF_KEY) return;
+    lastSavedLang = readStoredDefault();
+    if (settingsSelect) settingsSelect.value = lastSavedLang;
+  });
+})();
