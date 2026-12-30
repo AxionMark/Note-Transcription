@@ -1688,3 +1688,20 @@ html[lang="en"] #view a.stamp::after { content: "▶ Play from here"; }
 #view[contenteditable="true"] p.note-summary {
   cursor: text;
 }
+
+.save-status[data-state="dirty"] { color: #a16207; }
+.save-status[data-state="saving"] { color: #1d4ed8; }
+.save-status[data-state="clean"] { color: #15803d; }
+.save-status[data-state="error"] { color: #b91c1c; font-weight: 600; }
+
+button.retry-save {
+  border: 1px solid #fca5a5;
+  border-radius: 6px;
+  background: #fff;
+  color: #b91c1c;
+  padding: 4px 10px;
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+button.retry-save:hover { background: #fef2f2; }

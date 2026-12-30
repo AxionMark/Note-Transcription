@@ -1103,7 +1103,7 @@ async function openImportedProject(targetPid) {
     importer.close();
     return;
   }
-  if (id && hasUnsavedChanges()) {
+  if (id && (hasUnsavedChanges() || saveCyclePromise)) {
     say(t("js.import_saving_draft"));
     const saved = await persistDraft();
     if (!importer.open) return;
@@ -1129,6 +1129,8 @@ const sidebarHistory = document.querySelector(".history-nav");
 const leaveDialog = document.getElementById("leave-dialog");
 let pendingLeaveHref = "";
 let leaveDrawerWasOpen = false;
+let leaveFlushInProgress = false;
+let bypassBeforeUnload = false;
 let draftBaseline = "";
 
 function filterHistory(term) {
@@ -1194,11 +1196,23 @@ if (sidebarHistory) {
       if (narrowSidebar.matches) closeDrawer();
       return;
     }
-    if (hasUnsavedChanges() && leaveDialog) {
+    if (hasUnsavedChanges() || saveCyclePromise) {
       event.preventDefault();
-      pendingLeaveHref = link.href;
-      leaveDrawerWasOpen = narrowSidebar.matches;
-      leaveDialog.showModal();
+      if (leaveFlushInProgress) return;
+      leaveFlushInProgress = true;
+      const targetHref = link.href;
+      void (async () => {
+        // #30：切项目先尝试把未落盘草稿冲刷到本地；成功直接跳，失败留在原页给明确选择与重试入口
+        const result = await runSaveCycle(true);
+        leaveFlushInProgress = false;
+        if (result.ok && !hasUnsavedChanges() && !saveCyclePromise) {
+          location.href = targetHref;
+          return;
+        }
+        pendingLeaveHref = targetHref;
+        leaveDrawerWasOpen = narrowSidebar.matches;
+        leaveDialog?.showModal();
+      })();
     }
   });
 }
@@ -1218,6 +1232,7 @@ if (leaveDialog && document.getElementById("leave-stay") && document.getElementB
   document.getElementById("leave-go").addEventListener("click", () => {
     const target = pendingLeaveHref;
     leaveDialog.close();
+    bypassBeforeUnload = true; // 用户已在离开确认框明确选择放弃，不再触发二次原生确认
     if (target) location.href = target;
   });
 }
@@ -1275,15 +1290,22 @@ if (id && languageLink) {
   restoreLanguageSwitch(switchStateKey);
   languageLink.addEventListener("click", (event) => {
     if (event.defaultPrevented || event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+    event.preventDefault();
+    const targetHref = languageLink.href;
     const state = {lang: languageLink.pathname.split("/").pop(), time: clip?.currentTime};
-    if (editingNote && view) state.draft = view.innerHTML;
-    else if (view?.hidden && editor) state.draft = richEditor ? richEditor.innerHTML : editor.value;
-    try {
-      sessionStorage.setItem(switchStateKey, JSON.stringify(state));
-    } catch {
-      event.preventDefault();
-      showNoteError(t("js.language_state_failed"));
-    }
+    void (async () => {
+      // #30：切语言先把草稿自动落盘；万一失败仍把草稿 HTML 放 sessionStorage 兜底恢复
+      if (editingNote || hasUnsavedChanges() || saveCyclePromise) await runSaveCycle(true);
+      if (hasUnsavedChanges() && view) state.draft = view.innerHTML;
+      else if (!editingNote && view?.hidden && editor) state.draft = editor.value;
+      try {
+        sessionStorage.setItem(switchStateKey, JSON.stringify(state));
+      } catch {
+        if (state.draft) { showNoteError(t("js.language_state_failed")); return; }
+      }
+      bypassBeforeUnload = true;
+      location.href = targetHref;
+    })();
   });
 }
 
@@ -1302,8 +1324,13 @@ function restoreLanguageSwitch(key) {
     else clip.addEventListener("loadedmetadata", seekBack, {once: true});
   }
   if (typeof state.draft === "string" && view) {
+    const cleanHtml = view.innerHTML;
     view.replaceChildren(safeEditorDraft(state.draft));
     setEditing(true);
+    lastSavedMarkdown = editor ? editor.value : lastSavedMarkdown;
+    savedMarkdown = lastSavedMarkdown;
+    draftBaseline = cleanHtml; // 恢复的是未落盘兜底草稿：保持脏状态以便自动重存与离开提示
+    setTimeout(() => scheduleAutosave(), 50);
   }
 }
 
@@ -1338,6 +1365,7 @@ function safeEditorDraft(html) {
 
 // 工单 #24：点正文原地编辑，手动保存不刷新页面，播放/阅读位置/选区不重置
 const saveStatus = document.getElementById("save-status");
+const saveRetryButton = document.getElementById("save-retry");
 // 工单 #28：只给首段符合条件的概括加展示 class，标签用 CSS 伪元素生成，不写进 DOM 文本，也不动原稿。
 function isSummarySentence(text) {
   const trimmed = (text || "").trim();
@@ -1361,6 +1389,13 @@ decorateNoteView();
 let editingNote = false;
 let savedViewHtml = view ? view.innerHTML : "";
 let savedMarkdown = editor ? editor.value : "";
+// #30 自动保存状态：单飞（一次只发一个 /save 请求）+ 写完后再比最新内容循环追赶，杜绝旧稿晚到覆盖新稿与并发重复写。
+const AUTO_SAVE_DELAY = 800;
+let autoSaveTimer = null;
+let saveCyclePromise = null;
+let saveSeq = Date.now(); // 跨刷新也保持单调递增，配合服务端 rev 拒绝晚到的旧版本
+let lastSavedMarkdown = editor ? editor.value : "";
+let noteSaveErrorShown = false;
 
 function isEditing() {
   return editingNote || Boolean((editor && !editor.hidden) || (richEditor && !richEditor.hidden));
@@ -1379,6 +1414,10 @@ function setEditing(on) {
     if (richEditor) richEditor.hidden = true;
     view.focus({ preventScroll: true });
     draftBaseline = view.innerHTML;
+    lastSavedMarkdown = currentEditorMarkdown();
+    savedMarkdown = lastSavedMarkdown;
+    if (saveRetryButton) saveRetryButton.hidden = true;
+    setAutosaveUi("clean");
   } else {
     editingNote = false;
     view.contentEditable = "false";
@@ -1399,11 +1438,19 @@ function setEditing(on) {
   tip.hidden = !enabled;
   if (formatBar) formatBar.hidden = !enabled;
   if (!enabled && saveStatus) saveStatus.hidden = true;
+  if (!enabled && saveRetryButton) saveRetryButton.hidden = true;
   editButton.textContent = t(enabled ? "js.edit_close" : "js.edit_open");
 }
 
 if (editButton) {
-  editButton.addEventListener("click", () => setEditing(!isEditing()));
+  editButton.addEventListener("click", () => {
+    if (isEditing()) void closeEditingSafely();
+    else setEditing(true);
+  });
+}
+if (saveRetryButton) {
+  saveRetryButton.addEventListener("mousedown", (event) => event.preventDefault());
+  saveRetryButton.addEventListener("click", () => void save());
 }
 if (saveButton && formatBar) {
   saveButton.addEventListener("mousedown", (event) => event.preventDefault());
@@ -1425,9 +1472,16 @@ if (view) {
     if (editingNote) event.preventDefault();
   });
   view.addEventListener("input", () => {
-    if (editingNote && saveStatus) saveStatus.hidden = true;
+    if (editingNote) scheduleAutosave();
   });
 }
+
+window.addEventListener("beforeunload", (event) => {
+  if (!bypassBeforeUnload && (hasUnsavedChanges() || saveCyclePromise || autoSaveTimer)) {
+    event.preventDefault();
+    event.returnValue = "";
+  }
+});
 
 if (boldButton) boldButton.addEventListener("click", () => formatSelection("bold"));
 if (italicButton) italicButton.addEventListener("click", () => formatSelection("italic"));
@@ -1450,45 +1504,122 @@ function wrapSelection(mark) {
   editor.focus();
 }
 
-async function persistDraft() {
-  if (editingNote && view) editor.value = htmlToMarkdown(view);
-  else if (richEditor && !richEditor.hidden) editor.value = htmlToMarkdown(richEditor);
+function currentEditorMarkdown() {
+  if (editingNote && view) return htmlToMarkdown(view);
+  if (richEditor && !richEditor.hidden) return htmlToMarkdown(richEditor);
+  return editor ? editor.value : "";
+}
+
+function setAutosaveUi(state) {
+  if (!saveStatus) return;
+  saveStatus.dataset.state = state;
+  saveStatus.hidden = !editingNote && state !== "error";
+  if (state === "clean") saveStatus.textContent = t("js.save_done");
+  else if (state === "dirty") saveStatus.textContent = t("js.autosave_unsaved");
+  else if (state === "saving") saveStatus.textContent = t("js.autosave_saving");
+  else saveStatus.textContent = t("js.autosave_failed");
+  if (saveRetryButton) saveRetryButton.hidden = state !== "error";
+}
+
+function showAutosaveFailure(error) {
+  setAutosaveUi("error");
+  showNoteError(t("js.autosave_error_hint", { error }));
+  noteSaveErrorShown = true;
+}
+
+async function sendDraftOnce(text) {
   const reply = await fetch(`/save/${id}`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ text: editor.value }),
+    body: JSON.stringify({ text, rev: ++saveSeq }),
   }).catch(() => null);
   if (!reply) return { ok: false, error: `${t("js.not_saved")}：${t("js.no_response")}` };
   const raw = await reply.text();
   if (!reply.ok) return { ok: false, error: `${t("js.not_saved")}：${raw.slice(0, 200)}` };
-  editor.dataset.saved = editor.value;
-  savedMarkdown = editor.value;
-  draftBaseline = editingNote && view ? view.innerHTML : (richEditor && !richEditor.hidden ? richEditor.innerHTML : editor.value);
-  return { ok: true, markdown: editor.value };
+  try {
+    const data = JSON.parse(raw);
+    return { ok: true, skipped: data.skipped === "stale" };
+  } catch {
+    return { ok: true, skipped: false };
+  }
+}
+
+function runSaveCycle(manual = false) {
+  if (autoSaveTimer) { clearTimeout(autoSaveTimer); autoSaveTimer = null; }
+  if (saveCyclePromise) return saveCyclePromise; // 加入正在跑的链：它的循环会一直写到最新稿
+  saveCyclePromise = (async () => {
+    let lastError = "";
+    while (true) {
+      const target = currentEditorMarkdown();
+      if (target === lastSavedMarkdown) break; // 内容没变去重：不重复 POST，也不为无改动生成备份
+      setAutosaveUi("saving");
+      const result = await sendDraftOnce(target);
+      if (!result.ok) { lastError = result.error; break; }
+      if (!result.skipped) lastSavedMarkdown = target;
+      savedMarkdown = target;
+      if (editor) { editor.value = target; editor.dataset.saved = target; }
+    }
+    if (lastError) {
+      showAutosaveFailure(lastError);
+      return { ok: false, error: lastError, markdown: lastSavedMarkdown };
+    }
+    const errorBox = document.getElementById("note-error");
+    if (noteSaveErrorShown && errorBox) { errorBox.hidden = true; noteSaveErrorShown = false; }
+    if (editingNote && view) draftBaseline = view.innerHTML;
+    setAutosaveUi("clean");
+    // 保存落定后取一次服务端渲染结果作关闭编辑时的视图缓存；不碰当前编辑 DOM 与光标
+    if (id) {
+      const pageReply = await fetch(`/p/${id}`).catch(() => null);
+      if (pageReply && pageReply.ok) {
+        const nextDoc = new DOMParser().parseFromString(await pageReply.text(), "text/html");
+        const nextView = nextDoc.getElementById("view");
+        if (nextView) savedViewHtml = nextView.innerHTML;
+      } else if (view) {
+        savedViewHtml = view.innerHTML;
+      }
+    }
+    return { ok: true, markdown: lastSavedMarkdown };
+  })().finally(() => { saveCyclePromise = null; });
+  return saveCyclePromise;
+}
+
+function scheduleAutosave() {
+  if (!editingNote || !id) return;
+  if (currentEditorMarkdown() === lastSavedMarkdown && !saveCyclePromise) {
+    if (noteSaveErrorShown) return;
+    draftBaseline = view.innerHTML;
+    setAutosaveUi("clean");
+    return;
+  }
+  setAutosaveUi("dirty");
+  if (saveCyclePromise) return; // 在跑的循环收尾前会再次比对最新稿，不必另起计时器
+  if (autoSaveTimer) clearTimeout(autoSaveTimer);
+  autoSaveTimer = setTimeout(() => {
+    autoSaveTimer = null;
+    void runSaveCycle(false);
+  }, AUTO_SAVE_DELAY);
+}
+
+async function closeEditingSafely() {
+  if (autoSaveTimer) { clearTimeout(autoSaveTimer); autoSaveTimer = null; }
+  if (saveCyclePromise || (editingNote && currentEditorMarkdown() !== lastSavedMarkdown)) {
+    const result = await runSaveCycle(true);
+    if (!result.ok) return; // 保存失败不关闭编辑，保住草稿、报错与重试入口
+  }
+  setEditing(false);
+}
+
+async function persistDraft() {
+  return runSaveCycle(true);
 }
 
 async function save() {
+  if (!saveButton) return;
   saveButton.disabled = true;
-  const errorBox = document.getElementById("note-error");
-  if (errorBox) errorBox.hidden = true;
-  const result = await persistDraft();
-  if (!result.ok) {
+  try {
+    await runSaveCycle(true);
+  } finally {
     saveButton.disabled = false;
-    return showNoteError(result.error);
-  }
-  // 手动保存不刷新页面：取服务端渲染结果留作关闭编辑时的视图；当前编辑 DOM 不动，保住光标与选区
-  const pageReply = await fetch(`/p/${id}`).catch(() => null);
-  if (pageReply && pageReply.ok) {
-    const nextDoc = new DOMParser().parseFromString(await pageReply.text(), "text/html");
-    const nextView = nextDoc.getElementById("view");
-    if (nextView) savedViewHtml = nextView.innerHTML;
-  } else if (editingNote && view) {
-    savedViewHtml = view.innerHTML;
-  }
-  saveButton.disabled = false;
-  if (saveStatus) {
-    saveStatus.textContent = t("js.save_done");
-    saveStatus.hidden = false;
   }
 }
 

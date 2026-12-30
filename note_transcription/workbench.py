@@ -40,6 +40,8 @@ MAX_NOTE = 200_000
 BACKUP_FILE = "note.orig.md"
 ASR_TEST_TIMEOUT = 15.0
 LLM_TEST_TIMEOUT = 15.0
+_SAVE_LOCK = threading.Lock()
+_SAVE_REVS: dict[str, int] = {}
 
 
 def download_name(project: Project) -> str:
@@ -350,7 +352,7 @@ class WorkbenchHandler(BaseHTTPRequestHandler):
         return parsed
 
     def _save(self, pid: str) -> None:
-        """只写 note.md 这一个文件，路径由 12 位项目号算出来。"""
+        """只写 note.md 这一个文件；带递增 rev 时拒绝晚到的旧版本覆盖新稿。"""
         project = self._project(pid)
         if project is None:
             return self._text(404, self._copy("err.project"))
@@ -362,14 +364,21 @@ class WorkbenchHandler(BaseHTTPRequestHandler):
             return self._text(400, self._copy("err.text_type"))
         if len(text.encode("utf-8")) > MAX_NOTE:
             return self._text(413, self._copy("err.note_too_long", kb=MAX_NOTE // 1024))
-        current = read_note(project)
-        # 第一次保存前留一份机器生成的原文：笔记是花 key 的额度生成的，误清空了还能从目录里翻回来
-        if current and not (project.root / BACKUP_FILE).is_file():
-            project.write_text(BACKUP_FILE, current)
-        project.write_text(NOTE_FILE, text)
-        read_back = read_note(project)
-        if read_back != text:
-            return self._text(500, self._copy("err.save_mismatch"))
+        rev = payload.get("rev")
+        has_rev = isinstance(rev, (int, float)) and not isinstance(rev, bool)
+        with _SAVE_LOCK:
+            if has_rev and rev < _SAVE_REVS.get(pid, -1):
+                return self._json({"saved": len(text), "stamps": len(TIMELINK.findall(text)), "skipped": "stale"})
+            current = read_note(project)
+            # 第一次保存前留一份机器生成的原文：笔记是花 key 的额度生成的，误清空了还能从目录里翻回来
+            if current and not (project.root / BACKUP_FILE).is_file():
+                project.write_text(BACKUP_FILE, current)
+            project.write_text(NOTE_FILE, text)
+            read_back = read_note(project)
+            if read_back != text:
+                return self._text(500, self._copy("err.save_mismatch"))
+            if has_rev:
+                _SAVE_REVS[pid] = rev
         self._json(
             {
                 "saved": len(text),
@@ -764,6 +773,7 @@ def page_html(project: Project, lang: str = i18n.DEFAULT) -> str:
             f'<button id="edit">{_copy("tools.edit", lang)}</button>'
             f'<button id="save" hidden>{_copy("tools.save", lang)}</button>'
             f'<output id="save-status" class="save-status" role="status" aria-live="polite" hidden></output>'
+            f'<button type="button" id="save-retry" class="retry-save" hidden>{_copy("tools.retry_save", lang)}</button>'
             f'<button id="copy">{_copy("tools.copy", lang)}</button>'
             f'<a class="tools-export" href="/export/{summary["id"]}" data-filename="{export_name}">{_copy("tools.export", lang)}</a>'
             f'<button id="focus" aria-pressed="false">{_copy("tools.focus", lang)}</button>'

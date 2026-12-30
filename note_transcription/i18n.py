@@ -626,7 +626,7 @@ COPY: dict[str, tuple[str, str]] = {
         "The new video was imported locally, but saving your current draft failed, so we stayed on this note. Close this dialog to review or save your draft again: {error}",
     ),
     "js.not_saved": ("没存上", "Not saved"),
-    "js.save_done": ("已保存", "Saved"),
+    "js.save_done": ("已在本地保存", "Saved locally"),
     "js.no_response": ("本地服务没响应。", "The local server did not answer."),
     "js.language_state_failed": (
         "浏览器无法保留此页面的状态，暂未切换语言。",
@@ -835,6 +835,14 @@ COPY: dict[str, tuple[str, str]] = {
     "js.note_tabs_empty": (
         "这篇笔记还没有标题章节，可直接阅读或编辑正文。",
         "This note has no section headings yet. You can read or edit the body directly.",
+    ),
+    "tools.retry_save": ("重试保存", "Retry save"),
+    "js.autosave_unsaved": ("未保存", "Unsaved"),
+    "js.autosave_saving": ("保存中…", "Saving..."),
+    "js.autosave_failed": ("保存失败", "Save failed"),
+    "js.autosave_error_hint": (
+        "自动保存失败：{error}。最新内容仍保留在编辑器里，可点「重试保存」重试，继续输入也会自动再存。",
+        "Autosave failed: {error}. Your latest draft is still in the editor. Click Retry save, or keep typing to retry automatically.",
     ),
 }
 
