@@ -19,7 +19,7 @@ from html import escape
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-from . import i18n, jobs, pipeline, tools
+from . import asr, config, i18n, jobs, pipeline, tools
 from .note import NOTE_FILE, format_clock
 from .storage import TRANSCRIPT_FILE, UPLOAD_SUBDIR, VIDEO_SUBDIR, Project, list_projects, project_id
 
@@ -38,6 +38,7 @@ UNSAFE = re.compile(r"[^\w.\-]+")
 ATTRS = {"zh": "zh-CN", "en": "en"}
 MAX_NOTE = 200_000
 BACKUP_FILE = "note.orig.md"
+ASR_TEST_TIMEOUT = 15.0
 
 
 def download_name(project: Project) -> str:
@@ -118,6 +119,10 @@ class WorkbenchHandler(BaseHTTPRequestHandler):
             cookie_value(self.headers, i18n.COOKIE), self.headers.get("Accept-Language")
         )
         parts = [urllib.parse.unquote(p) for p in urllib.parse.urlparse(self.path).path.strip("/").split("/")]
+        if parts == ["api", "settings", "asr"]:
+            return self._save_asr_settings()
+        if parts == ["api", "settings", "asr", "test"]:
+            return self._test_asr_settings()
         if parts == ["upload"]:
             return self._upload()
         if parts == ["quit"]:
@@ -144,6 +149,65 @@ class WorkbenchHandler(BaseHTTPRequestHandler):
         except jobs.JobError as exc:
             return self._text(409, str(exc))
         self._json({"job": job.id, "step": step})
+
+    def _settings_payload(self) -> dict | None:
+        # 自定义头会触发 CORS 预检，外站页面发不出带这个头的请求，防本机服务被跨站调用。
+        if self.headers.get("X-NT-Settings") != "1":
+            self._text(403, self._copy("settings.err_forbidden"))
+            return None
+        return self._body(64 * 1024)
+
+    def _save_asr_settings(self) -> None:
+        payload = self._settings_payload()
+        if payload is None:
+            return
+        base_url, model, api_key = payload.get("baseUrl"), payload.get("model"), payload.get("apiKey", "")
+        if not isinstance(base_url, str) or not isinstance(model, str) or not isinstance(api_key, str):
+            return self._json({"ok": False, "kind": "config", "message": self._copy("settings.err_config")})
+        base_url, model, api_key = base_url.strip().rstrip("/"), model.strip(), api_key.strip()
+        info = config.asr_settings_info(self.root_dir, lang=self.lang)
+        parsed = urllib.parse.urlparse(base_url) if base_url else None
+        valid = (
+            base_url.startswith(("http://", "https://"))
+            and bool(parsed and parsed.netloc)
+            and bool(model)
+            and not any("\n" in v or "\r" in v for v in (base_url, model, api_key))
+        )
+        if not valid:
+            return self._json({"ok": False, "kind": "config", "message": self._copy("settings.err_config")})
+        if not api_key:
+            if base_url.rstrip("/") != info["baseUrl"].rstrip("/"):
+                return self._json(
+                    {"ok": False, "kind": "config", "message": self._copy("settings.err_change_needs_key")}
+                )
+            api_key = None  # 地址没变且留空：保留数据目录 .env 里原有密钥行
+        try:
+            config.save_asr_env(self.root_dir, base_url, model, api_key)
+        except (OSError, ValueError) as exc:
+            return self._json(
+                {"ok": False, "kind": "io", "message": self._copy("settings.save_failed", detail=str(exc)[:200])}
+            )
+        self._json({"ok": True, "message": self._copy("settings.saved_ok"), "config": config.asr_settings_info(self.root_dir, lang=self.lang)})
+
+    def _test_asr_settings(self) -> None:
+        payload = self._settings_payload()
+        if payload is None:
+            return
+        base_url, model, api_key = payload.get("baseUrl"), payload.get("model"), payload.get("apiKey", "")
+        if not isinstance(base_url, str) or not isinstance(model, str) or not isinstance(api_key, str):
+            return self._json({"ok": False, "kind": "config", "message": self._copy("settings.err_config")})
+        base_url, model, api_key = base_url.strip().rstrip("/"), model.strip(), api_key.strip()
+        if not api_key:
+            current_base = config.asr_settings_info(self.root_dir, lang=self.lang)["baseUrl"].rstrip("/")
+            # 只有地址没变才允许服务端拿本地已配密钥测试；地址变了绝不自动带旧密钥去新地址。
+            if base_url.rstrip("/") == current_base:
+                try:
+                    current_provider = config.load_provider(self.root_dir, lang=self.lang)
+                except ValueError:
+                    current_provider = config.DEFAULT_PROVIDER
+                api_key = config.find_api_key(current_provider, self.root_dir, lang=self.lang)[0] or ""
+        provider = config.asr_provider_for(base_url, model)
+        self._json(asr.test_connection(provider, api_key, timeout=ASR_TEST_TIMEOUT, lang=self.lang))
 
     def _upload(self) -> None:
         """视频按内容落在 uploads/<12位哈希>/<原文件名>，同一个文件重复传不会多占一份盘。"""
@@ -962,6 +1026,70 @@ def sidebar_history_html(base_dir: Path, current_pid: str | None, lang: str) -> 
     return f'{sections}<p class="history-none" id="history-empty" hidden>{escape(no_match)}</p>'
 
 
+def settings_view_html(base_dir: Path, lang: str = i18n.DEFAULT) -> str:
+    info = config.asr_settings_info(base_dir, lang=lang)
+    eff_base = escape(info["baseUrl"], quote=True)
+    eff_model = escape(info["model"], quote=True)
+    override_hidden = "" if info["overridden"] else " hidden"
+    warn_hidden = "" if info["warning"] else " hidden"
+    sel_zh = ' selected' if info["preset"] == "siliconflow" else ""
+    sel_cus = ' selected' if info["preset"] == "custom" else ""
+    preview_url = info["baseUrl"].rstrip("/") + "/audio/transcriptions"
+    kb = round(len(asr.test_tone_audio()[0]) / 1024)
+
+    def src_pair(src_id: str, value: str) -> str:
+        return (
+            f'<small>{_copy("settings.source_prefix", lang)}'
+            f'<span class="src-val" id="{src_id}">{escape(value)}</span></small>'
+        )
+
+    return (
+        f'<section id="settings-view" class="preferences" hidden aria-labelledby="settings-title">'
+        f'<header class="settings-head"><button type="button" id="settings-back">{_copy("settings.back", lang)}</button></header>'
+        f'<h1 id="settings-title">{_copy("settings.title", lang)}</h1>'
+        f'<h2>{_copy("settings.asr_section", lang)}</h2>'
+        f'<p class="hint">{_copy("settings.llm_note", lang)}</p>'
+        f'<div class="settings-card">'
+        f'<h3>{_copy("settings.effective_title", lang)}</h3>'
+        '<dl class="settings-eff">'
+        f'<div><dt>{_copy("settings.provider_name", lang)}</dt><dd id="asr-eff-provider">{escape(info["providerLabel"])}</dd></div>'
+        f'<div><dt>{_copy("settings.base_label", lang)}</dt><dd id="asr-eff-base">{escape(info["baseUrl"])}</dd>'
+        f'{src_pair("asr-eff-base-src", info["baseSource"])}</div>'
+        f'<div><dt>{_copy("settings.model_label", lang)}</dt><dd id="asr-eff-model">{escape(info["model"])}</dd>'
+        f'{src_pair("asr-eff-model-src", info["modelSource"])}</div>'
+        f'<div><dt>{_copy("settings.key_label", lang)}</dt><dd id="asr-eff-key">{escape(info["keyMask"])}</dd>'
+        f'{src_pair("asr-eff-key-src", info["keySource"])}</div>'
+        "</dl>"
+        f'<p id="asr-override-note" class="settings-warning"{override_hidden}>{_copy("settings.override_note", lang)}</p>'
+        f'<p id="asr-config-warning" class="settings-status error"{warn_hidden}>{escape(info["warning"])}</p>'
+        "</div>"
+        f'<form id="asr-form" class="settings-card" data-effective-base="{eff_base}" '
+        f'data-default-base="{escape(config.DEFAULT_PROVIDER.base_url, quote=True)}" '
+        f'data-default-model="{escape(config.DEFAULT_PROVIDER.model, quote=True)}" data-timeout="{int(ASR_TEST_TIMEOUT)}" '
+        f'data-seconds="{int(asr.TEST_AUDIO_SECONDS)}" data-kb="{kb}">'
+        f'<label for="asr-preset">{_copy("settings.preset_label", lang)}</label>'
+        f'<select id="asr-preset"><option value="siliconflow"{sel_zh}>{_copy("settings.preset_siliconflow", lang)}</option>'
+        f'<option value="custom"{sel_cus}>{_copy("settings.preset_custom", lang)}</option></select>'
+        f'<div class="settings-fields">'
+        f'<label for="asr-base-url">{_copy("settings.base_label", lang)}</label>'
+        f'<input id="asr-base-url" type="url" value="{eff_base}" autocomplete="off" spellcheck="false">'
+        f'<label for="asr-model">{_copy("settings.model_label", lang)}</label>'
+        f'<input id="asr-model" type="text" value="{eff_model}" autocomplete="off" spellcheck="false">'
+        f'<label for="asr-api-key">{_copy("settings.key_label", lang)}</label>'
+        f'<input id="asr-api-key" type="password" value="" placeholder="{_copy("js.settings_ph_keep_key", lang)}" autocomplete="new-password" spellcheck="false">'
+        "</div>"
+        '<div class="settings-actions">'
+        f'<button type="button" id="asr-save" class="primary">{_copy("settings.save_btn", lang)}</button>'
+        f'<button type="button" id="asr-test">{_copy("settings.test_btn", lang)}</button>'
+        "</div>"
+        f'<p id="asr-test-plan" class="settings-plan">{_copy("js.settings_test_plan", lang, url=escape(preview_url, quote=True), seconds=int(asr.TEST_AUDIO_SECONDS), kb=kb, model=escape(info["model"], quote=True))}</p>'
+        f'<p class="settings-warning">{_copy("settings.storage_note", lang)}</p>'
+        '<p id="asr-status" class="settings-status" role="status" aria-live="polite" hidden></p>'
+        f'<p class="hint">{_copy("settings.precedence_note", lang)}</p>'
+        "</form></section>"
+    )
+
+
 def _shell(
     title: str,
     body: str,
@@ -1005,14 +1133,15 @@ def _shell(
         f'<a{active["notes"]} href="/">{_copy("index.title", lang)}</a>'
         f'<a{active["recent"]} href="/?view=recent">{_copy("nav.recent", lang)}</a>'
         f'<a{active["all"]} href="/?view=all">{_copy("nav.videos", lang)}</a>'
-        f'<span class="disabled">{_copy("nav.settings", lang)}</span>'
+        f'<a class="settings-link" id="open-settings" href="#settings">{_copy("nav.settings", lang)}</a>'
         f'</nav>{search}{history}</aside>'
     )
+    settings_panel = settings_view_html(base_dir, lang) if base_dir is not None else ""
     return (
         f'<!doctype html><html lang="{ATTRS[chosen]}"><head><meta charset="utf-8">'
         '<meta name="viewport" content="width=device-width,initial-scale=1">'
         f"<title>{escape(title)}</title><link rel=\"stylesheet\" href=\"/static/style.css\">"
         f'</head><body class="{escape(body_class)}">{sidebar}<div class="sidebar-shade" aria-hidden="true"></div>'
-        f'<div class="app-main">{body}</div>{import_dialog_html(chosen)}<script>window.NT={boot};</script>'
+        f'<div class="app-main">{body}{settings_panel}</div>{import_dialog_html(chosen)}<script>window.NT={boot};</script>'
         '<script src="/static/app.js"></script></body></html>'
     )

@@ -2,11 +2,17 @@
 
 from __future__ import annotations
 
+import io
 import json
+import math
 import secrets
+import socket
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
+import wave
+from array import array
 
 from .config import Provider
 from .i18n import DEFAULT, t
@@ -151,3 +157,80 @@ def transcribe(
     if with_words:
         return {"text": text, "words": payload.get("words") if provider.word_timestamps else None}
     return text
+
+
+TEST_AUDIO_SECONDS = 1.0
+TEST_AUDIO_RATE = 16000
+
+
+def test_tone_audio() -> tuple[bytes, str, str]:
+    """本地合成的 1 秒 440Hz 正弦波（16kHz 单声道 16bit WAV），不用任何项目音频。"""
+    count = int(TEST_AUDIO_RATE * TEST_AUDIO_SECONDS)
+    samples = array("h", (int(8192 * math.sin(2 * math.pi * 440 * i / TEST_AUDIO_RATE)) for i in range(count)))
+    buf = io.BytesIO()
+    with wave.open(buf, "wb") as wav:
+        wav.setnchannels(1)
+        wav.setsampwidth(2)
+        wav.setframerate(TEST_AUDIO_RATE)
+        wav.writeframes(samples.tobytes())
+    return buf.getvalue(), "asr-test-tone.wav", "audio/wav"
+
+
+def test_connection(provider: Provider, api_key: str, timeout: float = 15.0, lang: str = DEFAULT) -> dict:
+    """单次请求 /audio/transcriptions 验证连通性、鉴权与协议；不重试、不保存配置。"""
+    base = (provider.base_url or "").strip().rstrip("/")
+    parsed = urllib.parse.urlparse(base) if base else None
+    if not base.startswith(("http://", "https://")) or not parsed or not parsed.netloc or not (provider.model or "").strip():
+        return {"ok": False, "kind": "config", "message": t("settings.err_config", lang)}
+    if not api_key:
+        return {"ok": False, "kind": "config", "message": t("settings.err_key_required", lang)}
+
+    audio, filename, content_type = test_tone_audio()
+    url = base + "/audio/transcriptions"
+    body, boundary = build_multipart(provider.model.strip(), audio, filename, content_type)
+    request = urllib.request.Request(
+        url,
+        data=body,
+        headers={
+            "Authorization": f"Bearer {api_key}",
+            "Content-Type": f"multipart/form-data; boundary={boundary}",
+            "User-Agent": "note-transcription",
+        },
+        method="POST",
+    )
+    try:
+        with urllib.request.urlopen(request, timeout=timeout) as response:
+            raw = response.read()
+    except urllib.error.HTTPError as exc:
+        detail = error_detail(exc.read()).replace(api_key, "***")
+        if exc.code in (401, 403):
+            return {"ok": False, "kind": "auth", "message": t("settings.err_auth", lang, code=exc.code, detail=detail)}
+        return {"ok": False, "kind": "http", "message": t("settings.err_http", lang, code=exc.code, detail=detail)}
+    except (urllib.error.URLError, TimeoutError, socket.timeout, OSError) as exc:
+        reason = getattr(exc, "reason", None)
+        detail = str(exc).replace(api_key, "***")
+        timed_out = (
+            isinstance(exc, (TimeoutError, socket.timeout))
+            or isinstance(reason, (TimeoutError, socket.timeout))
+            or "timed out" in detail.lower()
+        )
+        if timed_out:
+            return {"ok": False, "kind": "timeout", "message": t("settings.err_timeout", lang, seconds=int(timeout))}
+        return {"ok": False, "kind": "network", "message": t("settings.err_network", lang, detail=detail[:180])}
+
+    try:
+        payload = json.loads(raw.decode("utf-8"))
+    except (ValueError, UnicodeDecodeError):
+        payload = None
+    if not isinstance(payload, dict) or not isinstance(payload.get("text"), str):
+        return {"ok": False, "kind": "http", "message": t("settings.err_response", lang)}
+    text = clean_text(payload["text"])
+    result = text or t("settings.empty_transcript", lang)
+    return {
+        "ok": True,
+        "kind": "success",
+        "text": text,
+        "audioBytes": len(audio),
+        "url": url,
+        "message": t("settings.test_ok", lang, result=result),
+    }

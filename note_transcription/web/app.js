@@ -1647,3 +1647,166 @@ if (clip && id) {
     }
   } catch {}
 }
+
+// 工单 #26：页内设置面板（对照 demo showSettings）：不重建 DOM，播放位置与草稿原样保留。
+(() => {
+  const panel = document.getElementById("settings-view");
+  const openLink = document.getElementById("open-settings");
+  const backBtn = document.getElementById("settings-back");
+  const form = document.getElementById("asr-form");
+  if (!panel || !openLink || !backBtn || !form) return;
+
+  const presetSel = document.getElementById("asr-preset");
+  const baseInput = document.getElementById("asr-base-url");
+  const modelInput = document.getElementById("asr-model");
+  const keyInput = document.getElementById("asr-api-key");
+  const saveBtn = document.getElementById("asr-save");
+  const testBtn = document.getElementById("asr-test");
+  const statusEl = document.getElementById("asr-status");
+  const planEl = document.getElementById("asr-test-plan");
+  const overrideNote = document.getElementById("asr-override-note");
+  const configWarning = document.getElementById("asr-config-warning");
+  let savedWindowScroll = 0;
+
+  const normBase = (value) => value.trim().replace(/\/+$/, "");
+
+  function updateFormHints() {
+    const changed = normBase(baseInput.value) !== normBase(form.dataset.effectiveBase || "");
+    keyInput.placeholder = t(changed ? "js.settings_ph_need_key" : "js.settings_ph_keep_key");
+    planEl.textContent = t("js.settings_test_plan", {
+      url: normBase(baseInput.value) + "/audio/transcriptions",
+      seconds: form.dataset.seconds || "1",
+      kb: form.dataset.kb || "31",
+      model: modelInput.value.trim(),
+    });
+    if (presetSel.value !== (normBase(baseInput.value) === normBase(form.dataset.defaultBase || "") ? "siliconflow" : "custom")) {
+      presetSel.value = normBase(baseInput.value) === normBase(form.dataset.defaultBase || "") ? "siliconflow" : "custom";
+    }
+  }
+
+  function openSettings() {
+    if (!panel.hidden) return;
+    savedWindowScroll = window.scrollY;
+    if (document.body.classList.contains("sidebar-drawer-open") && typeof closeDrawer === "function") closeDrawer(false);
+    if (clip && !clip.paused) clip.pause();
+    panel.hidden = false;
+    document.body.classList.add("settings-open");
+    backBtn.focus({ preventScroll: true });
+    window.scrollTo(0, 0);
+  }
+
+  function closeSettings() {
+    if (panel.hidden) return;
+    panel.hidden = true;
+    document.body.classList.remove("settings-open");
+    window.scrollTo(0, savedWindowScroll);
+    const target = openLink.getClientRects().length ? openLink : backBtn;
+    if (target && target.getClientRects().length) target.focus({ preventScroll: true });
+  }
+
+  function showStatus(message, cls) {
+    statusEl.hidden = false;
+    statusEl.className = "settings-status" + (cls ? " " + cls : "");
+    statusEl.textContent = message;
+  }
+
+  function applyConfigInfo(info) {
+    form.dataset.effectiveBase = info.baseUrl || "";
+    document.getElementById("asr-eff-provider").textContent = info.providerLabel || "";
+    document.getElementById("asr-eff-base").textContent = info.baseUrl || "";
+    document.getElementById("asr-eff-model").textContent = info.model || "";
+    document.getElementById("asr-eff-key").textContent = info.keyMask || "";
+    document.getElementById("asr-eff-base-src").textContent = info.baseSource || "";
+    document.getElementById("asr-eff-model-src").textContent = info.modelSource || "";
+    document.getElementById("asr-eff-key-src").textContent = info.keySource || "";
+    overrideNote.hidden = !info.overridden;
+    configWarning.hidden = !info.warning;
+    configWarning.textContent = info.warning || "";
+    if (info.preset) presetSel.value = info.preset;
+    updateFormHints();
+  }
+
+  async function postSettings(path, body) {
+    const reply = await fetch(path, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "X-NT-Settings": "1" },
+      body: JSON.stringify(body),
+    });
+    return await reply.json();
+  }
+
+  openLink.addEventListener("click", (event) => {
+    if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+    event.preventDefault();
+    openSettings();
+  });
+  backBtn.addEventListener("click", closeSettings);
+  form.addEventListener("submit", (event) => event.preventDefault());
+  baseInput.addEventListener("input", updateFormHints);
+  modelInput.addEventListener("input", updateFormHints);
+
+  presetSel.addEventListener("change", () => {
+    if (presetSel.value === "siliconflow") {
+      baseInput.value = form.dataset.defaultBase || "";
+      modelInput.value = form.dataset.defaultModel || "";
+    } else {
+      if (normBase(baseInput.value) === normBase(form.dataset.defaultBase || "")) {
+        baseInput.value = "";
+      }
+      baseInput.focus();
+    }
+    updateFormHints();
+  });
+
+  testBtn.addEventListener("click", async () => {
+    testBtn.disabled = true;
+    saveBtn.disabled = true;
+    showStatus(t("js.settings_testing", { seconds: form.dataset.timeout || "15" }), "");
+    try {
+      const data = await postSettings("/api/settings/asr/test", {
+        baseUrl: baseInput.value,
+        model: modelInput.value,
+        apiKey: keyInput.value,
+      });
+      showStatus(data.message || t("js.no_response"), data.ok ? "success" : "error");
+    } catch {
+      showStatus(t("js.no_response"), "error");
+    } finally {
+      testBtn.disabled = false;
+      saveBtn.disabled = false;
+    }
+  });
+
+  saveBtn.addEventListener("click", async () => {
+    testBtn.disabled = true;
+    saveBtn.disabled = true;
+    showStatus(t("js.settings_saving"), "");
+    try {
+      const data = await postSettings("/api/settings/asr", {
+        baseUrl: baseInput.value,
+        model: modelInput.value,
+        apiKey: keyInput.value,
+      });
+      if (data.ok) {
+        keyInput.value = "";
+        if (data.config) applyConfigInfo(data.config);
+        showStatus(data.message, "success");
+      } else {
+        showStatus(data.message || t("js.not_saved"), "error");
+      }
+    } catch {
+      showStatus(t("js.no_response"), "error");
+    } finally {
+      testBtn.disabled = false;
+      saveBtn.disabled = false;
+    }
+  });
+
+  document.addEventListener("keydown", (event) => {
+    if (event.key !== "Escape" || panel.hidden) return;
+    if (document.querySelector("dialog[open]") || document.body.classList.contains("sidebar-drawer-open")) return;
+    event.preventDefault();
+    event.stopPropagation();
+    closeSettings();
+  }, true);
+})();

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import tempfile
 from dataclasses import dataclass, replace
 from pathlib import Path
 
@@ -222,3 +223,125 @@ def describe_key(value: str, lang: str = DEFAULT) -> str:
     if len(value) <= 8:
         return t("cfg.key.length", lang, n=len(value))
     return t("cfg.key.tail", lang, tail=value[-4:])
+
+
+def asr_provider_for(base_url: str, model: str) -> Provider:
+    normalized = base_url.strip().rstrip("/")
+    base = DEFAULT_PROVIDER if normalized == DEFAULT_PROVIDER.base_url else CUSTOM_PROVIDER
+    return replace(base, base_url=normalized, model=model.strip(), word_timestamps=False)
+
+
+def asr_settings_info(base_dir: Path, cwd: Path | None = None, lang: str = DEFAULT) -> dict:
+    """给设置页看的生效配置：只放来源与脱敏描述，绝不放完整密钥。"""
+    env_path = Path(base_dir) / ".env"
+    warning = ""
+    try:
+        provider = load_provider(base_dir, cwd, lang)
+    except (ValueError, OSError) as exc:
+        provider = DEFAULT_PROVIDER
+        warning = str(exc)
+    try:
+        api_key, key_source = find_api_key(provider, base_dir, cwd, lang)
+        raw_key_source = ""
+        for name in provider.key_names:
+            val, src = setting(name, base_dir, cwd, lang)
+            if val:
+                raw_key_source = src
+                break
+        base_url, base_source = setting("NT_ASR_BASE_URL", base_dir, cwd, lang)
+        model, model_source = setting("NT_ASR_MODEL", base_dir, cwd, lang)
+    except OSError as exc:
+        api_key, key_source = None, ""
+        base_url, base_source, model, model_source = provider.base_url, "", provider.model, ""
+        raw_key_source = ""
+        warning = warning or str(exc)
+
+    env_str = str(env_path)
+    cwd_path = Path(cwd or Path.cwd()) / ".env"
+    cwd_env_str = str(cwd_path)
+    raw_sources = (base_source, model_source, raw_key_source)
+    overridden = any(src and not src.endswith(env_str) for src in raw_sources)
+    builtin = t("settings.source_builtin", lang)
+    none_label = t("settings.source_none", lang)
+    env_label = t("cfg.source.environ", lang)
+    key_name = provider.key_names[0]
+    for name in provider.key_names:
+        if setting(name, base_dir, cwd, lang)[0]:
+            key_name = name
+            break
+
+    def clean_source(raw: str, var_name: str, fallback: str) -> str:
+        if not raw:
+            return fallback
+        if raw == env_label:
+            return t("settings.source_env_var", lang, name=var_name)
+        if raw.endswith(env_str):
+            return t("settings.source_data_env", lang)
+        if raw.endswith(cwd_env_str):
+            return t("settings.source_cwd_env", lang)
+        return t("settings.source_data_env", lang)
+
+    is_default = provider.base_url.rstrip("/") == DEFAULT_PROVIDER.base_url
+    return {
+        "preset": "siliconflow" if is_default else "custom",
+        "providerLabel": provider_label(provider, lang),
+        "baseUrl": provider.base_url,
+        "model": provider.model,
+        "hasKey": bool(api_key),
+        "keyMask": describe_key(api_key, lang) if api_key else none_label,
+        "baseSource": clean_source(base_source, "NT_ASR_BASE_URL", builtin),
+        "modelSource": clean_source(model_source, "NT_ASR_MODEL", builtin),
+        "keySource": clean_source(raw_key_source, key_name, none_label),
+        "overridden": overridden,
+        "warning": warning,
+    }
+
+
+def save_asr_env(base_dir: Path, base_url: str, model: str, api_key: str | None = None) -> Path:
+    """原子更新数据目录 .env 里的转写配置；api_key 为空串/None 时保留原 NT_ASR_API_KEY 行。"""
+    values = {"NT_ASR_BASE_URL": base_url.strip().rstrip("/"), "NT_ASR_MODEL": model.strip()}
+    if api_key:
+        values["NT_ASR_API_KEY"] = api_key.strip()
+    for value in values.values():
+        if "\n" in value or "\r" in value:
+            raise ValueError("env value must not contain newlines")
+
+    base_dir = Path(base_dir)
+    path = base_dir / ".env"
+    existing = path.read_text(encoding="utf-8").splitlines() if path.is_file() else []
+    out: list[str] = []
+    seen: set[str] = set()
+    for line in existing:
+        stripped = line.strip()
+        if stripped and not stripped.startswith("#") and "=" in stripped:
+            name = stripped.split("=", 1)[0].strip()
+            if name in values:
+                out.append(f"{name}={values[name]}")
+                seen.add(name)
+                continue
+        out.append(line)
+    for name, value in values.items():
+        if name not in seen:
+            out.append(f"{name}={value}")
+
+    base_dir.mkdir(parents=True, exist_ok=True)
+    tmp_name = ""
+    try:
+        with tempfile.NamedTemporaryFile(
+            "w", encoding="utf-8", newline="\n", dir=base_dir, prefix=".env.", suffix=".tmp", delete=False
+        ) as handle:
+            tmp_name = handle.name
+            handle.write("\n".join(out).rstrip("\n") + "\n")
+        try:
+            os.chmod(tmp_name, 0o600)
+        except OSError:
+            pass
+        os.replace(tmp_name, path)
+        tmp_name = ""
+    finally:
+        if tmp_name and os.path.exists(tmp_name):
+            try:
+                os.unlink(tmp_name)
+            except OSError:
+                pass
+    return path

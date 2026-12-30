@@ -659,6 +659,107 @@ COPY: dict[str, tuple[str, str]] = {
     "js.quitting": ("正在退出…", "Stopping…"),
     "js.quit_done": ("本地服务已退出，可以关掉这个标签页了。", "The local server has stopped. You can close this tab."),
     "js.quit_failed": ("退出没成功，从任务管理器结束帧记。", "Couldn't stop it. End 帧记 in Task Manager."),
+    "settings.back": ("← 返回", "← Back"),
+    "settings.title": ("设置", "Settings"),
+    "settings.asr_section": ("转写服务", "Transcription service"),
+    "settings.llm_note": (
+        "本页只配置转写服务（NT_ASR_*）；笔记生成服务（NT_LLM_*）的配置独立保留，不会被这里覆盖。",
+        "This page only configures transcription (NT_ASR_*). Note-generation settings (NT_LLM_*) are kept separate and never overwritten here.",
+    ),
+    "settings.effective_title": ("当前生效配置与来源", "Active configuration and sources"),
+    "settings.base_label": ("接口地址", "Base URL"),
+    "settings.model_label": ("模型", "Model"),
+    "settings.key_label": ("API 密钥", "API Key"),
+    "settings.source_prefix": ("来源：", "Source: "),
+    "settings.preset_label": ("服务商预设", "Provider preset"),
+    "settings.preset_siliconflow": ("硅基流动（默认）", "SiliconFlow (default)"),
+    "settings.preset_custom": ("OpenAI 兼容服务（自定义接口地址）", "OpenAI-compatible service (custom base URL)"),
+    "settings.precedence_note": (
+        "生效优先级：系统环境变量 > 当前目录 .env > 用户数据目录 .env > 内置默认。",
+        "Precedence: system environment > current-folder .env > user-data .env > built-in defaults.",
+    ),
+    "settings.override_note": (
+        "部分生效值来自环境变量或当前目录 .env（优先级高于数据目录 .env）。下方保存到数据目录 .env 后，若生效来源未变，是优先级所致。",
+        "Some active values come from environment variables or the current-folder .env (higher priority than user-data .env). After saving, unchanged active sources reflect that precedence.",
+    ),
+    "settings.storage_note": (
+        "密钥只保存在本机用户数据目录的 .env 中，不写入浏览器存储或日志，也不会回显完整密钥。变更接口地址时不会把旧地址密钥自动发往新地址。",
+        "Your key is stored only in the local user-data .env file, never in browser storage or logs, and is never echoed back in full. Changing the base URL never automatically sends the old URL's key to the new one.",
+    ),
+    "settings.source_builtin": ("内置默认", "Built-in default"),
+    "settings.source_none": ("未配置", "Not configured"),
+    "settings.save_btn": ("保存转写设置", "Save transcription settings"),
+    "settings.test_btn": ("测试连接", "Test connection"),
+    "settings.err_config": (
+        "配置错误：接口地址需以 http:// 或 https:// 开头，模型不能为空且字段不能含换行。",
+        "Invalid configuration: Base URL must start with http:// or https://, model must not be empty, and fields must not contain line breaks.",
+    ),
+    "settings.err_key_required": (
+        "请先填写该接口地址对应的 API Key（地址变更后不会自动沿用旧密钥）。",
+        "Enter the API key for this base URL first (keys are not reused automatically after an address change).",
+    ),
+    "settings.err_auth": (
+        "鉴权失败（HTTP {code}）：请检查 API Key 是否正确或是否有该模型的使用权限。{detail}",
+        "Authentication failed (HTTP {code}): check that the API key is valid and has access to this model. {detail}",
+    ),
+    "settings.err_http": (
+        "服务返回 HTTP {code}：{detail}（请核对模型名称与接口地址路径）",
+        "Service returned HTTP {code}: {detail} (check the model name and base URL path)",
+    ),
+    "settings.err_timeout": (
+        "连接超时：{seconds} 秒内未收到响应，请检查接口地址是否可达或网络是否需要代理。",
+        "Connection timed out: no response within {seconds} seconds. Check that the base URL is reachable.",
+    ),
+    "settings.err_network": (
+        "网络连接失败：{detail}（请检查接口地址是否可达）",
+        "Network error: {detail} (check whether the base URL is reachable)",
+    ),
+    "settings.err_response": (
+        "接口返回的内容不是预期的转写格式（缺少 text 字段），请确认这是 OpenAI 兼容转写接口地址。",
+        "The service response is not a valid transcription payload (missing text field). Confirm this is an OpenAI-compatible transcription base URL.",
+    ),
+    "settings.empty_transcript": (
+        "空文本（纯音测试音无台词，返回空文本属正常）",
+        "empty text (normal for a pure tone test clip)",
+    ),
+    "settings.test_ok": (
+        "连接成功！服务已接受测试音频并返回转写结果（{result}）。本次测试未保存任何配置。",
+        "Connected! The service accepted the test audio and returned a result ({result}). This test did not save any settings.",
+    ),
+    "settings.err_change_needs_key": (
+        "接口地址已变更：保存前请填写新地址的 API Key，旧地址密钥不会被带到新地址。",
+        "The base URL changed: enter the API key for the new URL before saving. The old URL's key will not be carried over.",
+    ),
+    "settings.saved_ok": (
+        "已保存到用户数据目录 .env。新发起的转写与重启后的工作台都会按优先级读取生效配置。",
+        "Saved to the user-data .env. New transcription runs and restarted workbench instances read the active configuration by precedence.",
+    ),
+    "settings.save_failed": (
+        "保存失败：写入本地 .env 出错，旧配置未被改动。{detail}",
+        "Save failed: could not write the local .env file; the previous configuration is untouched. {detail}",
+    ),
+    "js.settings_test_plan": (
+        "测试将向 {url} 发送一段本地合成的 {seconds} 秒正弦波测试音频（约 {kb} KB，不使用你的项目音频），模型 {model}；服务商可能按极短时长计入少量费用（具体以服务商计费规则为准）。",
+        "Testing sends a locally synthesized {seconds}s sine-wave clip (~{kb} KB, never your project audio) to {url} with model {model}. The provider may charge a tiny amount for such a short clip (per its pricing rules).",
+    ),
+    "js.settings_ph_keep_key": (
+        "留空则沿用已配置的密钥（不回显）",
+        "Leave blank to keep the configured key (never shown)",
+    ),
+    "js.settings_ph_need_key": (
+        "地址已变更：请填写新地址的密钥（不沿用旧密钥）",
+        "Address changed: enter the key for the new URL (old key is not reused)",
+    ),
+    "js.settings_testing": (
+        "正在测试连接（最多等待 {seconds} 秒）…",
+        "Testing connection (up to {seconds}s)...",
+    ),
+    "js.settings_saving": ("正在保存到本地 .env…", "Saving to local .env..."),
+    "settings.provider_name": ("服务商", "Provider"),
+    "settings.source_env_var": ("环境变量 {name}", "Environment variable {name}"),
+    "settings.source_data_env": ("数据目录 .env", "User-data .env"),
+    "settings.source_cwd_env": ("当前目录 .env", "Current-folder .env"),
+    "settings.err_forbidden": ("请求缺少本地设置校验头，已拒绝处理。", "Request missing the local settings verification header; refused."),
 }
 
 
