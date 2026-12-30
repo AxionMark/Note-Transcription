@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import tempfile
+import urllib.parse
 from dataclasses import dataclass, replace
 from pathlib import Path
 
@@ -297,21 +298,51 @@ def asr_settings_info(base_dir: Path, cwd: Path | None = None, lang: str = DEFAU
     }
 
 
-def save_asr_env(base_dir: Path, base_url: str, model: str, api_key: str | None = None) -> Path:
-    """原子更新数据目录 .env 里的转写配置；api_key 为空串/None 时保留原 NT_ASR_API_KEY 行。"""
-    values = {"NT_ASR_BASE_URL": base_url.strip().rstrip("/"), "NT_ASR_MODEL": model.strip()}
-    if api_key:
-        values["NT_ASR_API_KEY"] = api_key.strip()
-    return _write_env_updates(base_dir, values)
+def settings_candidate(
+    base_dir: Path, kind: str, payload: dict, *, test: bool, lang: str = DEFAULT
+) -> tuple[AnyProvider, str]:
+    """留空只允许沿用相同目标的密钥。保存保留原行，连接测试才读取密钥。"""
+    is_llm = kind == "llm"
+    invalid = t("llm_set.err_config" if is_llm else "settings.err_config", lang)
+    api = payload.get("api") if is_llm else ""
+    fields = (api, payload.get("baseUrl"), payload.get("model"), payload.get("apiKey", ""))
+    if any(not isinstance(v, str) or "\n" in v or "\r" in v for v in fields):
+        raise ValueError(invalid)
+    api, base_url, model, key = (v.strip() for v in fields)
+    if is_llm and api not in ("openai", "anthropic"):
+        raise ValueError(invalid)
+    try:
+        url = urllib.parse.urlparse(base_url)
+        port = url.port
+    except ValueError as exc:
+        raise ValueError(invalid) from exc
+    if not base_url.startswith(("http://", "https://")) or not url.hostname or port == 0 or not model:
+        raise ValueError(invalid)
+
+    provider = llm_provider_for(api, base_url, model) if is_llm else asr_provider_for(base_url, model)
+    if key:
+        return provider, key
+    try:
+        current = load_llm_provider(base_dir, lang=lang) if is_llm else load_provider(base_dir, lang=lang)
+    except ValueError as exc:
+        raise ValueError(invalid) from exc
+    if provider.base_url != current.base_url or (isinstance(current, LlmProvider) and api != current.api):
+        if test:
+            raise ValueError(t("llm_set.err_key_required" if is_llm else "settings.err_key_required", lang))
+        msg = "settings.llm_err_change_needs_key" if is_llm else "settings.err_change_needs_key"
+        raise ValueError(t(msg, lang))
+    if test:
+        key = find_api_key(current, base_dir, lang=lang)[0] or ""
+    return provider, key
 
 
-def save_llm_env(base_dir: Path, api: str, base_url: str, model: str, api_key: str | None = None) -> Path:
-    """原子更新数据目录 .env 里的笔记生成配置，不动 NT_ASR_* 等其他键。"""
-    if api not in ("openai", "anthropic"):
-        raise ValueError("unsupported llm api")
-    values = {"NT_LLM_PROVIDER": api, "NT_LLM_BASE_URL": base_url.strip().rstrip("/"), "NT_LLM_MODEL": model.strip()}
+def save_settings(base_dir: Path, provider: AnyProvider, api_key: str) -> Path:
+    prefix = "NT_LLM" if isinstance(provider, LlmProvider) else "NT_ASR"
+    values = {f"{prefix}_BASE_URL": provider.base_url, f"{prefix}_MODEL": provider.model}
+    if isinstance(provider, LlmProvider):
+        values["NT_LLM_PROVIDER"] = provider.api
     if api_key:
-        values["NT_LLM_API_KEY"] = api_key.strip()
+        values[f"{prefix}_API_KEY"] = api_key
     return _write_env_updates(base_dir, values)
 
 
@@ -361,7 +392,7 @@ def _write_env_updates(base_dir: Path, values: dict[str, str]) -> Path:
     return path
 
 
-def llm_provider_for(api: str, base_url: str, model: str, max_tokens: int | None = None) -> LlmProvider:
+def llm_provider_for(api: str, base_url: str, model: str) -> LlmProvider:
     """按 load_llm_provider 相同的规则构造候选配置（用于测试表单中尚未保存的值）。"""
     template = ANTHROPIC_LLM_PROVIDER if api == "anthropic" else DEFAULT_LLM_PROVIDER
     normalized = base_url.strip().rstrip("/")
@@ -374,10 +405,7 @@ def llm_provider_for(api: str, base_url: str, model: str, max_tokens: int | None
             provider = replace(CUSTOM_LLM_PROVIDER, base_url=normalized)
     else:
         provider = template
-    provider = replace(provider, model=model.strip())
-    if max_tokens is not None:
-        provider = replace(provider, max_tokens=max_tokens)
-    return provider
+    return replace(provider, model=model.strip())
 
 
 def llm_settings_info(base_dir: Path, cwd: Path | None = None, lang: str = DEFAULT) -> dict:

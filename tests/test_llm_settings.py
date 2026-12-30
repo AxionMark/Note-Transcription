@@ -8,12 +8,11 @@ import shutil
 import subprocess
 import sys
 import tempfile
-import threading
 import time
 import urllib.error
 import urllib.request
 import unittest
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from http.server import BaseHTTPRequestHandler
 from pathlib import Path
 from unittest import mock
 
@@ -79,19 +78,14 @@ class FakeLlmServer:
             def log_message(self, *args):
                 pass
 
-        self.server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
-        self.server.daemon_threads = True
-        self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
-        self.thread.start()
+        self.server, self.thread = start_server(Handler)
         self.port = self.server.server_address[1]
 
     def url(self, prefix: str = "/v1") -> str:
         return f"http://127.0.0.1:{self.port}{prefix}"
 
     def close(self) -> None:
-        self.server.shutdown()
-        self.server.server_close()
-        self.thread.join(timeout=5)
+        stop_server(self.server, self.thread)
 
 
 class LlmSettingsTest(unittest.TestCase):
@@ -283,6 +277,29 @@ class LlmSettingsTest(unittest.TestCase):
         self.assertIn("NT_LLM_PROVIDER=anthropic", text)
         self.assertIn("NT_LLM_API_KEY=new-anth-key-42", text)
         self.assertIn(f"NT_ASR_API_KEY={ASR_SECRET}", text)
+
+    def test_test_and_save_agree_on_protocol_and_reject_invalid_targets(self):
+        url = self.fake_llm.url("/v1")
+        self.seed_env(f"NT_LLM_PROVIDER=anthropic\nNT_LLM_BASE_URL={url}\nNT_LLM_API_KEY={LLM_SECRET}\n")
+        old_env = self.env_path().read_bytes()
+        path = "/api/settings/llm"
+        form = {"api": " anthropic ", "baseUrl": url + "/", "model": " m ", "apiKey": ""}
+        for change in ({"api": "unknown"}, {"baseUrl": "http://["}, {"model": "m\nextra"}):
+            for suffix in ("", "/test"):
+                with self.subTest(change=change, suffix=suffix):
+                    _, result = self.post_json(path + suffix, {**form, **change, "apiKey": "typed-test-key"})
+                    self.assertFalse(result["ok"])
+                    self.assertEqual(result["kind"], "config")
+        self.assertEqual(self.fake_llm.requests, [])
+        _, tested = self.post_json(path + "/test", form)
+        self.assertTrue(tested["ok"], tested)
+        self.assertEqual(self.fake_llm.requests[-1]["path"], "/v1/messages")
+        self.assertEqual(self.env_path().read_bytes(), old_env)
+        _, saved = self.post_json(path, form)
+        self.assertTrue(saved["ok"], saved)
+        self.assertEqual(saved["config"]["api"], "anthropic")
+        self.assertEqual(saved["config"]["model"], "m")
+        self.assertIn(f"NT_LLM_API_KEY={LLM_SECRET}", self.env_path().read_text(encoding="utf-8"))
 
     def test_protocol_requests_for_test_are_minimal_and_do_not_touch_env(self):
         self.seed_env(f"NT_ASR_API_KEY={ASR_SECRET}\n")

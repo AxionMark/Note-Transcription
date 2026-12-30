@@ -120,14 +120,11 @@ class WorkbenchHandler(BaseHTTPRequestHandler):
         parts = [urllib.parse.unquote(p) for p in urllib.parse.urlparse(self.path).path.strip("/").split("/")]
         if parts[0] == "api" and len(parts) == 3 and parts[2] == "translate":
             return self._translate_captions(parts[1])
-        if parts == ["api", "settings", "asr"]:
-            return self._save_asr_settings()
-        if parts == ["api", "settings", "asr", "test"]:
-            return self._test_asr_settings()
-        if parts == ["api", "settings", "llm"]:
-            return self._save_llm_settings()
-        if parts == ["api", "settings", "llm", "test"]:
-            return self._test_llm_settings()
+        match parts:
+            case ["api", "settings", "asr" | "llm" as kind]:
+                return self._settings(kind, test=False)
+            case ["api", "settings", "asr" | "llm" as kind, "test"]:
+                return self._settings(kind, test=True)
         if parts == ["upload"]:
             return self._upload()
         if parts == ["quit"]:
@@ -239,113 +236,34 @@ class WorkbenchHandler(BaseHTTPRequestHandler):
         # 只回内存 JSON：译文绝不写 transcript.json / note.md / 任何文件或日志
         self._json({"ok": True, "target": target, "translations": mapping, "unitCount": len(mapping)})
 
-    def _save_asr_settings(self) -> None:
+    def _settings(self, kind: str, *, test: bool) -> None:
         payload = self._settings_payload()
         if payload is None:
             return
-        base_url, model, api_key = payload.get("baseUrl"), payload.get("model"), payload.get("apiKey", "")
-        if not isinstance(base_url, str) or not isinstance(model, str) or not isinstance(api_key, str):
-            return self._json({"ok": False, "kind": "config", "message": self._copy("settings.err_config")})
-        base_url, model, api_key = base_url.strip().rstrip("/"), model.strip(), api_key.strip()
-        info = config.asr_settings_info(self.root_dir, lang=self.lang)
-        parsed = urllib.parse.urlparse(base_url) if base_url else None
-        valid = (
-            base_url.startswith(("http://", "https://"))
-            and bool(parsed and parsed.netloc)
-            and bool(model)
-            and not any("\n" in v or "\r" in v for v in (base_url, model, api_key))
-        )
-        if not valid:
-            return self._json({"ok": False, "kind": "config", "message": self._copy("settings.err_config")})
-        if not api_key:
-            if base_url.rstrip("/") != info["baseUrl"].rstrip("/"):
-                return self._json(
-                    {"ok": False, "kind": "config", "message": self._copy("settings.err_change_needs_key")}
-                )
-            api_key = None  # 地址没变且留空：保留数据目录 .env 里原有密钥行
         try:
-            config.save_asr_env(self.root_dir, base_url, model, api_key)
+            provider, key = config.settings_candidate(self.root_dir, kind, payload, test=test, lang=self.lang)
+        except ValueError as exc:
+            return self._json({"ok": False, "kind": "config", "message": str(exc)})
+        except OSError:
+            return self._json({"ok": False, "kind": "io", "message": self._copy("settings.err_config")})
+
+        is_llm = isinstance(provider, config.LlmProvider)
+        if test:
+            if is_llm:
+                result = llm.test_connection(provider, key, timeout=LLM_TEST_TIMEOUT, lang=self.lang)
+            else:
+                result = asr.test_connection(provider, key, timeout=ASR_TEST_TIMEOUT, lang=self.lang)
+            return self._json(result)
+
+        try:
+            config.save_settings(self.root_dir, provider, key)
         except (OSError, ValueError) as exc:
             return self._json(
                 {"ok": False, "kind": "io", "message": self._copy("settings.save_failed", detail=str(exc)[:200])}
             )
-        self._json({"ok": True, "message": self._copy("settings.saved_ok"), "config": config.asr_settings_info(self.root_dir, lang=self.lang)})
-
-    def _test_asr_settings(self) -> None:
-        payload = self._settings_payload()
-        if payload is None:
-            return
-        base_url, model, api_key = payload.get("baseUrl"), payload.get("model"), payload.get("apiKey", "")
-        if not isinstance(base_url, str) or not isinstance(model, str) or not isinstance(api_key, str):
-            return self._json({"ok": False, "kind": "config", "message": self._copy("settings.err_config")})
-        base_url, model, api_key = base_url.strip().rstrip("/"), model.strip(), api_key.strip()
-        if not api_key:
-            current_base = config.asr_settings_info(self.root_dir, lang=self.lang)["baseUrl"].rstrip("/")
-            # 只有地址没变才允许服务端拿本地已配密钥测试；地址变了绝不自动带旧密钥去新地址。
-            if base_url.rstrip("/") == current_base:
-                try:
-                    current_provider = config.load_provider(self.root_dir, lang=self.lang)
-                except ValueError:
-                    current_provider = config.DEFAULT_PROVIDER
-                api_key = config.find_api_key(current_provider, self.root_dir, lang=self.lang)[0] or ""
-        provider = config.asr_provider_for(base_url, model)
-        self._json(asr.test_connection(provider, api_key, timeout=ASR_TEST_TIMEOUT, lang=self.lang))
-
-    def _save_llm_settings(self) -> None:
-        payload = self._settings_payload()
-        if payload is None:
-            return
-        api, base_url, model, api_key = (
-            payload.get("api"), payload.get("baseUrl"), payload.get("model"), payload.get("apiKey", "")
-        )
-        if not isinstance(api, str) or not isinstance(base_url, str) or not isinstance(model, str) or not isinstance(api_key, str):
-            return self._json({"ok": False, "kind": "config", "message": self._copy("llm_set.err_config")})
-        api, base_url, model, api_key = api.strip(), base_url.strip().rstrip("/"), model.strip(), api_key.strip()
-        parsed = urllib.parse.urlparse(base_url) if base_url else None
-        if (
-            api not in ("openai", "anthropic")
-            or not base_url.startswith(("http://", "https://"))
-            or not (parsed and parsed.netloc)
-            or not model
-            or any("\n" in v or "\r" in v for v in (base_url, model, api_key))
-        ):
-            return self._json({"ok": False, "kind": "config", "message": self._copy("llm_set.err_config")})
-        cur = config.llm_settings_info(self.root_dir, lang=self.lang)
-        if not api_key:
-            if api != cur["api"] or base_url != cur["baseUrl"].rstrip("/"):
-                return self._json(
-                    {"ok": False, "kind": "config", "message": self._copy("settings.llm_err_change_needs_key")}
-                )
-            api_key = None
-        try:
-            config.save_llm_env(self.root_dir, api, base_url, model, api_key)
-        except (OSError, ValueError) as exc:
-            return self._json(
-                {"ok": False, "kind": "io", "message": self._copy("settings.save_failed", detail=str(exc)[:200])}
-            )
-        self._json({"ok": True, "message": self._copy("settings.llm_saved_ok"), "config": config.llm_settings_info(self.root_dir, lang=self.lang)})
-
-    def _test_llm_settings(self) -> None:
-        payload = self._settings_payload()
-        if payload is None:
-            return
-        api, base_url, model, api_key = (
-            payload.get("api"), payload.get("baseUrl"), payload.get("model"), payload.get("apiKey", "")
-        )
-        if not isinstance(api, str) or not isinstance(base_url, str) or not isinstance(model, str) or not isinstance(api_key, str):
-            return self._json({"ok": False, "kind": "config", "message": self._copy("llm_set.err_config")})
-        base_url, model, api_key = base_url.strip().rstrip("/"), model.strip(), api_key.strip()
-        if not api_key:
-            cur = config.llm_settings_info(self.root_dir, lang=self.lang)
-            # 协议或地址任一变化都不自动代用本地已存凭据；只有完全未变才代用（含现有 ASR key 回退规则）。
-            if api == cur["api"] and base_url == cur["baseUrl"].rstrip("/"):
-                try:
-                    cur_provider = config.load_llm_provider(self.root_dir, lang=self.lang)
-                except ValueError:
-                    cur_provider = config.llm_provider_for(api, base_url, model)
-                api_key = config.find_api_key(cur_provider, self.root_dir, lang=self.lang)[0] or ""
-        provider = config.llm_provider_for(api, base_url, model, max_tokens=llm.TEST_MAX_TOKENS)
-        self._json(llm.test_connection(provider, api_key, timeout=LLM_TEST_TIMEOUT, lang=self.lang))
+        info = config.llm_settings_info if is_llm else config.asr_settings_info
+        message = self._copy("settings.llm_saved_ok" if is_llm else "settings.saved_ok")
+        self._json({"ok": True, "message": message, "config": info(self.root_dir, lang=self.lang)})
 
     def _upload(self) -> None:
         """视频按内容落在 uploads/<12位哈希>/<原文件名>，同一个文件重复传不会多占一份盘。"""
