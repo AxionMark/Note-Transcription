@@ -116,6 +116,32 @@ class ExportTest(NoteEditTest):
         self.assertEqual(int(headers["Content-Length"]), len(body))
         self.assertNotIn(b"\r\n", body)  # Windows 上文本写入会把换行改成 CRLF
 
+    def test_two_stamp_generations_survive_save_export_reopen_without_renaming_source(self):
+        base_note = "# 原标题\n\n- 句级 [00:03](#s-2)\n- 段级 [00:16](#seg-3)\n"
+        self.project.write_text(NOTE_FILE, base_note)
+        edited1 = "# 新笔记标题\n\n第一行说明\n换行第二行 **粗** 与 *斜*\n\n- 句级改 [00:03](#s-2)\n- 段级保留 [00:16](#seg-3)\n"
+        status, reply = self.save(edited1)
+        self.assertEqual(status, 200, reply)
+        self.assertEqual((self.project.root / "note.md").read_text(encoding="utf-8"), edited1)
+        self.assertEqual((self.project.root / "note.orig.md").read_text(encoding="utf-8"), base_note)
+
+        edited2 = edited1.replace("换行第二行", "换行第二行再改")
+        self.assertEqual(self.save(edited2)[0], 200)
+        self.assertEqual((self.project.root / "note.orig.md").read_text(encoding="utf-8"), base_note, "第二次保存不应覆盖首次原稿备份")
+        self.assertEqual(self.fetch(f"/export/{self.pid}")[2], (self.project.root / NOTE_FILE).read_bytes())
+
+        page = self.request(f"/p/{self.pid}")[1]
+        self.assertIn('id="save-status"', page)
+        self.assertIn("<h1>新笔记标题</h1>", page)
+        self.assertIn('href="#s-2" data-sent="2"', page)
+        self.assertIn('href="#seg-3" data-seg="3"', page)
+        self.assertIn("<strong>粗</strong>", page)
+        self.assertIn("<em>斜</em>", page)
+        self.assertIn("换行第二行再改", page)
+        record = json.loads((self.project.root / "source.json").read_text(encoding="utf-8"))
+        self.assertEqual(record["source"]["file_name"], self.video.name)
+        self.assertEqual(workbench.summarize(self.project)["name"], self.video.name)
+
     def test_a_project_without_a_note_says_what_to_run(self):
         (self.project.root / NOTE_FILE).unlink()
         status, reply = self.request(f"/export/{self.pid}")

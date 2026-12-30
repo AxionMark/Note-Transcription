@@ -130,7 +130,12 @@ if (noteView) {
     const stamp = event.target.closest("a.stamp");
     if (!stamp) return;
     event.preventDefault();
-    seek(stamp.dataset.sent ? rows["s" + stamp.dataset.sent] : rows["seg" + stamp.dataset.seg]);
+    event.stopPropagation();
+    const href = stamp.getAttribute("href") || "";
+    const m = href.match(/^#(s|seg)-(\d+)$/);
+    const fromHref = m ? rows[(m[1] === "s" ? "s" : "seg") + m[2]] : null;
+    const unit = fromHref || (stamp.dataset.sent ? rows["s" + stamp.dataset.sent] : rows["seg" + stamp.dataset.seg]);
+    seek(unit);
   });
 }
 
@@ -686,7 +691,7 @@ async function refreshAfterJob() {
   const curPrecision = document.querySelector("#source .hint");
   if (nextPrecision && curPrecision) curPrecision.textContent = nextPrecision.textContent;
 
-  const editing = (editor && !editor.hidden) || (richEditor && !richEditor.hidden);
+  const editing = isEditing();
   const nextView = nextDoc.getElementById("view");
   if (editing || !view || !nextView) {
     if (editing && panel) {
@@ -698,10 +703,12 @@ async function refreshAfterJob() {
     return;
   }
   view.innerHTML = nextView.innerHTML;
+  savedViewHtml = view.innerHTML;
   const nextText = nextDoc.getElementById("editor");
   if (editor && nextText) {
     editor.value = nextText.textContent || "";
     editor.dataset.saved = editor.value;
+    savedMarkdown = editor.value;
   }
   const nextRich = nextDoc.getElementById("editor-rich");
   if (richEditor && nextRich) richEditor.innerHTML = nextRich.innerHTML;
@@ -1202,6 +1209,8 @@ if (leaveDialog && document.getElementById("leave-stay") && document.getElementB
     if (leaveDrawerWasOpen) {
       openDrawer();
       historyQuery?.focus({ preventScroll: true });
+    } else if (typeof editingNote !== "undefined" && editingNote && view) {
+      view.focus({ preventScroll: true });
     } else {
       (richEditor && !richEditor.hidden ? richEditor : editor)?.focus({ preventScroll: true });
     }
@@ -1214,6 +1223,7 @@ if (leaveDialog && document.getElementById("leave-stay") && document.getElementB
 }
 
 function hasUnsavedChanges() {
+  if (typeof editingNote !== "undefined" && editingNote && view) return view.innerHTML !== draftBaseline;
   if (richEditor && !richEditor.hidden) return richEditor.innerHTML !== draftBaseline;
   if (editor && !editor.hidden) return editor.value !== draftBaseline;
   return false;
@@ -1253,10 +1263,7 @@ const boldButton = document.getElementById("bold");
 const italicButton = document.getElementById("italic");
 
 if (view) outline();
-if (editButton && saveButton && editor && view) {
-  editButton.addEventListener("click", () => setEditing(editor.hidden));
-  saveButton.addEventListener("click", save);
-}
+if (saveButton && editor) saveButton.addEventListener("click", save);
 if (copyButton) copyButton.addEventListener("click", copyNote);
 if (focusButton) {
   if (localStorage.getItem("nt-focus") === "on") setFocus(true);
@@ -1270,7 +1277,8 @@ if (id && languageLink) {
   languageLink.addEventListener("click", (event) => {
     if (event.defaultPrevented || event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
     const state = {lang: languageLink.pathname.split("/").pop(), time: clip?.currentTime};
-    if (view?.hidden && editor) state.draft = richEditor ? richEditor.innerHTML : editor.value;
+    if (editingNote && view) state.draft = view.innerHTML;
+    else if (view?.hidden && editor) state.draft = richEditor ? richEditor.innerHTML : editor.value;
     try {
       sessionStorage.setItem(switchStateKey, JSON.stringify(state));
     } catch {
@@ -1294,9 +1302,8 @@ function restoreLanguageSwitch(key) {
     if (clip.readyState) seekBack();
     else clip.addEventListener("loadedmetadata", seekBack, {once: true});
   }
-  if (editor && typeof state.draft === "string") {
-    if (richEditor) richEditor.replaceChildren(safeEditorDraft(state.draft));
-    else editor.value = state.draft;
+  if (typeof state.draft === "string" && view) {
+    view.replaceChildren(safeEditorDraft(state.draft));
     setEditing(true);
   }
 }
@@ -1322,29 +1329,93 @@ function safeEditorDraft(html) {
     if (stamp && /^#(?:s|seg)-\d+$/.test(stamp)) {
       element.className = "stamp";
       element.setAttribute("href", stamp);
+      const sm = stamp.match(/^#(s|seg)-(\d+)$/);
+      if (sm[1] === "s") element.setAttribute("data-sent", sm[2]);
+      else element.setAttribute("data-seg", sm[2]);
     }
   }
   return template.content;
 }
 
+// 工单 #24：点正文原地编辑，手动保存不刷新页面，播放/阅读位置/选区不重置
+const saveStatus = document.getElementById("save-status");
+let editingNote = false;
+let savedViewHtml = view ? view.innerHTML : "";
+let savedMarkdown = editor ? editor.value : "";
+
+function isEditing() {
+  return editingNote || Boolean((editor && !editor.hidden) || (richEditor && !richEditor.hidden));
+}
+
 function setEditing(on) {
-  if (on) draftBaseline = richEditor ? richEditor.innerHTML : (editor ? editor.value : "");
-  view.hidden = on;
-  editor.hidden = Boolean(richEditor) || !on;
-  if (richEditor) richEditor.hidden = !on;
-  saveButton.hidden = !on;
-  tip.hidden = !on;
-  if (formatBar) formatBar.hidden = !on;
-  editButton.textContent = t(on ? "js.edit_close" : "js.edit_open");
-  if (!on) editor.value = editor.dataset.saved || editor.value;
+  const enabled = Boolean(on);
+  if (!view) return;
+  if (enabled && editingNote) return;
+  const scrollTop = view.scrollTop;
+  if (enabled) {
+    editingNote = true;
+    view.hidden = false;
+    view.contentEditable = "true";
+    if (editor) editor.hidden = true;
+    if (richEditor) richEditor.hidden = true;
+    view.focus({ preventScroll: true });
+    draftBaseline = view.innerHTML;
+  } else {
+    editingNote = false;
+    view.contentEditable = "false";
+    view.removeAttribute("contenteditable");
+    view.innerHTML = savedViewHtml;
+    view.scrollTop = scrollTop;
+    if (editor) {
+      editor.hidden = true;
+      editor.value = savedMarkdown;
+      editor.dataset.saved = savedMarkdown;
+    }
+    if (richEditor) richEditor.hidden = true;
+    draftBaseline = view.innerHTML;
+    document.querySelector(".toc")?.remove();
+    outline();
+  }
+  saveButton.hidden = !enabled;
+  tip.hidden = !enabled;
+  if (formatBar) formatBar.hidden = !enabled;
+  if (!enabled && saveStatus) saveStatus.hidden = true;
+  editButton.textContent = t(enabled ? "js.edit_close" : "js.edit_open");
+}
+
+if (editButton) {
+  editButton.addEventListener("click", () => setEditing(!isEditing()));
+}
+if (saveButton && formatBar) {
+  saveButton.addEventListener("mousedown", (event) => event.preventDefault());
+  formatBar.addEventListener("mousedown", (event) => event.preventDefault());
+}
+if (view) {
+  // mousedown 阶段开启 contenteditable 且不 preventDefault：浏览器原生在点击的文字落点放光标
+  view.addEventListener("mousedown", (event) => {
+    if (editingNote || event.button !== 0 || event.target.closest("a.stamp")) return;
+    setEditing(true);
+  });
+  view.addEventListener("paste", (event) => {
+    if (!editingNote) return;
+    event.preventDefault();
+    const text = event.clipboardData ? event.clipboardData.getData("text/plain") : "";
+    if (text) document.execCommand("insertText", false, text);
+  });
+  view.addEventListener("drop", (event) => {
+    if (editingNote) event.preventDefault();
+  });
+  view.addEventListener("input", () => {
+    if (editingNote && saveStatus) saveStatus.hidden = true;
+  });
 }
 
 if (boldButton) boldButton.addEventListener("click", () => formatSelection("bold"));
 if (italicButton) italicButton.addEventListener("click", () => formatSelection("italic"));
 
 function formatSelection(command) {
-  if (richEditor && !richEditor.hidden) {
-    richEditor.focus();
+  const surface = editingNote ? view : (richEditor && !richEditor.hidden ? richEditor : null);
+  if (surface) {
     document.execCommand(command);
     return;
   }
@@ -1361,7 +1432,8 @@ function wrapSelection(mark) {
 }
 
 async function persistDraft() {
-  if (richEditor && !richEditor.hidden) editor.value = htmlToMarkdown(richEditor);
+  if (editingNote && view) editor.value = htmlToMarkdown(view);
+  else if (richEditor && !richEditor.hidden) editor.value = htmlToMarkdown(richEditor);
   const reply = await fetch(`/save/${id}`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
@@ -1371,8 +1443,9 @@ async function persistDraft() {
   const raw = await reply.text();
   if (!reply.ok) return { ok: false, error: `${t("js.not_saved")}：${raw.slice(0, 200)}` };
   editor.dataset.saved = editor.value;
-  draftBaseline = richEditor && !richEditor.hidden ? richEditor.innerHTML : editor.value;
-  return { ok: true };
+  savedMarkdown = editor.value;
+  draftBaseline = editingNote && view ? view.innerHTML : (richEditor && !richEditor.hidden ? richEditor.innerHTML : editor.value);
+  return { ok: true, markdown: editor.value };
 }
 
 async function save() {
@@ -1384,24 +1457,57 @@ async function save() {
     saveButton.disabled = false;
     return showNoteError(result.error);
   }
-  location.reload();
+  // 手动保存不刷新页面：取服务端渲染结果留作关闭编辑时的视图；当前编辑 DOM 不动，保住光标与选区
+  const pageReply = await fetch(`/p/${id}`).catch(() => null);
+  if (pageReply && pageReply.ok) {
+    const nextDoc = new DOMParser().parseFromString(await pageReply.text(), "text/html");
+    const nextView = nextDoc.getElementById("view");
+    if (nextView) savedViewHtml = nextView.innerHTML;
+  } else if (editingNote && view) {
+    savedViewHtml = view.innerHTML;
+  }
+  saveButton.disabled = false;
+  if (saveStatus) {
+    saveStatus.textContent = t("js.save_done");
+    saveStatus.hidden = false;
+  }
 }
 
 function htmlToMarkdown(root) {
-  const walk = (node) => {
-    if (node.nodeType === Node.TEXT_NODE) return node.nodeValue;
+  function walkInline(node) {
+    if (node.nodeType === Node.TEXT_NODE) return node.nodeValue.replace(/\n+/g, " ");
     if (node.nodeType !== Node.ELEMENT_NODE) return "";
-    const content = Array.from(node.childNodes).map(walk).join("");
     const tag = node.tagName.toLowerCase();
-    if (/^h[1-4]$/.test(tag)) return `${"#".repeat(Number(tag[1]))} ${content.trim()}\n\n`;
-    if (tag === "strong" || tag === "b") return `**${content}**`;
-    if (tag === "em" || tag === "i") return `*${content}*`;
-    if (tag === "li") return `- ${content.trim()}\n`;
-    if (tag === "p" || tag === "div") return `${content.trim()}\n\n`;
-    if (tag === "a" && node.classList.contains("stamp")) return `[${content}](${node.getAttribute("href")})`;
-    return content;
-  };
-  return walk(root).replace(/\n{3,}/g, "\n\n").trim() + "\n";
+    if (tag === "br") return "\n";
+    if (tag === "a" && node.classList.contains("stamp")) {
+      return `[${node.textContent.trim()}](${node.getAttribute("href")})`;
+    }
+    const inner = Array.from(node.childNodes).map(walkInline).join("");
+    if (tag === "strong" || tag === "b") return inner.trim() ? `**${inner.trim()}**` : "";
+    if (tag === "em" || tag === "i") return inner.trim() ? `*${inner.trim()}*` : "";
+    if (tag === "div" || tag === "p") return `${inner}\n`;
+    return inner;
+  }
+  const inlineOf = (node) =>
+    Array.from(node.childNodes).map(walkInline).join("").replace(/\n{3,}/g, "\n\n").replace(/\n+$/g, "").trim();
+  const blocks = [];
+  for (const el of root.children) {
+    const tag = el.tagName.toLowerCase();
+    if (/^h[1-4]$/.test(tag)) {
+      blocks.push(`${"#".repeat(Number(tag[1]))} ${inlineOf(el).replace(/\n/g, " ")}`);
+    } else if (tag === "ul" || tag === "ol") {
+      const items = [...el.children]
+        .filter((x) => x.tagName.toLowerCase() === "li")
+        .map((li) => `- ${inlineOf(li).replace(/\n/g, "\n  ")}`);
+      if (items.length) blocks.push(items.join("\n"));
+    } else if (tag === "li") {
+      blocks.push(`- ${inlineOf(el)}`);
+    } else {
+      const text = inlineOf(el);
+      if (text) blocks.push(text);
+    }
+  }
+  return blocks.join("\n\n").trim() + "\n";
 }
 
 async function copyNote() {

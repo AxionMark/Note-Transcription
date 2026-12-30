@@ -626,6 +626,7 @@ COPY: dict[str, tuple[str, str]] = {
         "The new video was imported locally, but saving your current draft failed, so we stayed on this note. Close this dialog to review or save your draft again: {error}",
     ),
     "js.not_saved": ("没存上", "Not saved"),
+    "js.save_done": ("已保存", "Saved"),
     "js.no_response": ("本地服务没响应。", "The local server did not answer."),
     "js.language_state_failed": (
         "浏览器无法保留此页面的状态，暂未切换语言。",
