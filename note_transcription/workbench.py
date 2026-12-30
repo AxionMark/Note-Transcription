@@ -661,10 +661,11 @@ def page_html(project: Project, lang: str = i18n.DEFAULT) -> str:
         f'{summary["name"]} · {i18n.BRAND}',
         f'{head}<main class="split"><section class="player">{video}'
         f'<details id="source"><summary>{_copy("project.source", lang)}</summary>'
-        f'<div class="find"><input id="query" type="search" placeholder="{_copy("project.find", lang)}" autocomplete="off">'
-        f'<span id="hits"></span><button id="follow" type="button" aria-pressed="true">{_copy("tools.follow", lang)}</button></div>'
+        f'<div class="find"><input id="query" type="search" aria-label="{_copy("project.find", lang)}" placeholder="{_copy("project.find", lang)}" autocomplete="off">'
+        f'<span id="hits" aria-live="polite"></span><button id="follow" type="button" aria-pressed="true">{_copy("js.follow_on", lang)}</button></div>'
         f'<p class="hint">{precision}</p>'
         '<ol id="lines"></ol>'
+        f'<p class="hint transcript-empty" id="transcript-empty" hidden>{_copy("project.no_transcript_match", lang)}</p>'
         "</details>"
         f'</section><section class="note"><p id="note-error" class="note-error" role="alert" hidden></p>{tools}<div id="view">{note}</div></section></main>'
         f"{spend_dialog}"

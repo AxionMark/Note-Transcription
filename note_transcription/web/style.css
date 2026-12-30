@@ -1086,6 +1086,10 @@ details.run[open] > summary::before {
   cursor: pointer;
 }
 
+#lines li[hidden] {
+  display: none;
+}
+
 #lines li:hover {
   background: var(--wash);
 }
@@ -1097,6 +1101,17 @@ details.run[open] > summary::before {
 
 #lines li.on {
   background: #fff3c4;
+}
+
+#lines li:focus-visible {
+  outline: 2px solid var(--link);
+  outline-offset: -2px;
+}
+
+#follow[aria-pressed="true"] {
+  background: var(--accent-soft);
+  border-color: var(--accent);
+  color: #1a3d6e;
 }
 
 /* 按句成行后，同一个转写片段里的句子挨在一起，换片段时留一道分隔 */

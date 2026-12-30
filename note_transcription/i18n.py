@@ -118,6 +118,10 @@ COPY: dict[str, tuple[str, str]] = {
     ),
     "project.source": ("转写原文", "Transcript"),
     "project.find": ("在原文里找关键词", "Search the transcript"),
+    "project.no_transcript_match": (
+        "没有匹配的原句。清空搜索框或按 Esc 即可恢复全文。",
+        "No matching transcript lines. Clear the search box or press Escape to restore all lines.",
+    ),
     "project.empty_note": (
         '还没有 note.md。运行 <code>nt note "视频路径"</code> 生成。',
         'No note.md yet. Run <code>nt note "path to video"</code> to create one.',
@@ -134,7 +138,6 @@ COPY: dict[str, tuple[str, str]] = {
     "tools.save": ("保存", "Save"),
     "tools.export": ("下载 Markdown", "Download Markdown"),
     "tools.copy": ("复制 Markdown", "Copy Markdown"),
-    "tools.follow": ("跟随播放", "Follow playback"),
     "tools.speed": ("播放速度", "Playback speed"),
     "tools.mute": ("静音", "Mute"),
     "tools.fullscreen": ("全屏", "Fullscreen"),

@@ -17,6 +17,7 @@ const source = document.getElementById("source");
 const lines = document.getElementById("lines");
 const query = document.getElementById("query");
 const hits = document.getElementById("hits");
+const transcriptEmpty = document.getElementById("transcript-empty");
 const historyQuery = document.getElementById("history-query");
 const followButton = document.getElementById("follow");
 const videoBox = document.getElementById("video-box");
@@ -51,7 +52,29 @@ if (id) {
       }
     });
 }
-if (query) query.addEventListener("input", () => render(query.value));
+if (query) {
+  query.addEventListener("input", () => render(query.value));
+  query.addEventListener("keydown", (event) => {
+    if (event.key === "ArrowDown") {
+      const visible = visibleLineItems();
+      if (visible.length) {
+        event.preventDefault();
+        visible[0].focus({ preventScroll: true });
+        scrollLineIntoViewOnly(visible[0]);
+      }
+    } else if (event.key === "Escape" && query.value) {
+      event.preventDefault();
+      event.stopPropagation();
+      query.value = "";
+      render("");
+    }
+  });
+}
+if (source) {
+  source.addEventListener("toggle", () => {
+    if (source.open && following && clip) follow(clip.currentTime);
+  });
+}
 if (historyQuery) historyQuery.addEventListener("input", () => filterHistory(historyQuery.value));
 document.addEventListener("keydown", (event) => {
   if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "k") {
@@ -141,6 +164,7 @@ function render(term) {
     li.dataset.key = unit.key;
     li.dataset.start = unit.start;
     li.dataset.end = unit.end;
+    li.tabIndex = 0;
     if (bySentence && unit.seg !== previous) li.className = "head";
     previous = unit.seg;
     const stamp = document.createElement("b");
@@ -148,12 +172,44 @@ function render(term) {
     stamp.textContent = clock(unit.start);
     li.append(stamp, ...wordNodes(unit, needle));
     li.addEventListener("click", () => seek(unit));
+    li.addEventListener("keydown", (event) => {
+      if (event.key === "Enter" || event.key === " ") {
+        event.preventDefault();
+        seek(unit);
+      } else if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+        event.preventDefault();
+        const visible = visibleLineItems();
+        const at = visible.indexOf(li);
+        const next = visible[Math.max(0, Math.min(visible.length - 1, at + (event.key === "ArrowDown" ? 1 : -1)))];
+        if (next) {
+          next.focus({ preventScroll: true });
+          scrollLineIntoViewOnly(next);
+        }
+      } else if (event.key === "Escape") {
+        event.preventDefault();
+        event.stopPropagation();
+        query?.focus({ preventScroll: true });
+      }
+    });
     return li;
   });
   lines.replaceChildren(...items);
   const found = items.filter((item) => !item.hidden).length;
   if (hits) hits.textContent = needle ? t("js.hits", {found, total: units.length, unit: t(bySentence ? "js.hits_sentence" : "js.hits_chunk")}) : "";
+  if (transcriptEmpty) transcriptEmpty.hidden = !(needle && found === 0);
   if (clip) follow(clip.currentTime);
+}
+
+function visibleLineItems() {
+  return lines ? Array.from(lines.querySelectorAll("li")).filter((li) => !li.hidden) : [];
+}
+
+function scrollLineIntoViewOnly(li) {
+  if (!lines || !li || li.hidden) return;
+  const box = lines.getBoundingClientRect();
+  const rect = li.getBoundingClientRect();
+  if (rect.top < box.top) lines.scrollTop += rect.top - box.top;
+  else if (rect.bottom > box.bottom) lines.scrollTop += rect.bottom - box.bottom;
 }
 
 function wordNodes(unit, needle) {
@@ -300,7 +356,8 @@ function follow(at) {
   });
   if (!active) return;
   active.classList.add("on");
-  if (following && source && source.open) active.scrollIntoView({ block: "nearest" });
+  if (following && source && source.open) scrollLineIntoViewOnly(active);
+  return active;
 }
 
 function toggleFollow() {

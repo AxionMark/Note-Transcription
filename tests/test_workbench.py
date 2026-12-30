@@ -10,7 +10,7 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
-from note_transcription import workbench
+from note_transcription import i18n, workbench
 from note_transcription.storage import Project
 from tests.http_support import start_server, stop_server
 
@@ -269,6 +269,27 @@ class SearchTest(WorkbenchTest):
         en = self.get(f"/p/{PROJECT}", headers={"Cookie": "nt-lang=en"})[2].decode("utf-8")
         for label in ("Play", "Mute", "Fullscreen", "Playback speed", "Video progress", "Player controls"):
             self.assertIn(label, en)
+
+    def test_transcript_panel_initial_labels_precision_and_legacy_fallback_in_both_languages(self):
+        self.materialize(transcript=SENTENCE_SEGMENTS, playback=b"test-playback")
+        zh = self.text(f"/p/{PROJECT}")
+        self.assertIn(f'<button id="follow" type="button" aria-pressed="true">{i18n.t("js.follow_on", "zh")}</button>', zh)
+        self.assertIn(f'aria-label="{i18n.t("project.find", "zh")}"', zh)
+        self.assertIn(f'id="transcript-empty" hidden>{i18n.t("project.no_transcript_match", "zh")}</p>', zh)
+        self.assertIn('<details id="source">', zh)
+        self.assertIn(i18n.t("precision.sentence", "zh"), zh)
+
+        en = self.get(f"/p/{PROJECT}", headers={"Cookie": "nt-lang=en"})[2].decode("utf-8")
+        self.assertIn(f'>{i18n.t("js.follow_on", "en")}</button>', en)
+        self.assertIn(f'id="transcript-empty" hidden>{i18n.t("project.no_transcript_match", "en")}</p>', en)
+
+        self.materialize(transcript=SEGMENTS, playback=b"test-playback")
+        v1 = self.text(f"/p/{PROJECT}")
+        self.assertIn(i18n.t("precision.chunk", "zh"), v1)
+        payload = json.loads(self.text(f"/api/{PROJECT}"))
+        self.assertEqual(payload["sentences"], [])
+        self.assertEqual(len(payload["segments"]), 2)
+        self.assertEqual(payload["segments"][1]["start"], 17.798)
 
     def test_transcript_panel_starts_collapsed(self):
         self.assertIn('<details id="source">', self.text(f"/p/{PROJECT}"))
