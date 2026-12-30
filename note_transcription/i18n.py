@@ -39,6 +39,9 @@ COPY: dict[str, tuple[str, str]] = {
         "Choosing or dropping a file imports and transcodes it on this machine, then opens the new project. Only the later Transcribe and Generate note steps send audio chunks or text to your configured cloud service (which may incur charges); importing never starts those paid steps.",
     ),
     "import.close": ("关闭导入弹窗", "Close import dialog"),
+    "import.stage_upload": ("文件传输", "File transfer"),
+    "import.retry": ("重试", "Retry"),
+    "import.reselect": ("重新选择", "Choose another file"),
     "nav.label": ("导航", "Navigation"),
     "nav.recent": ("最近打开", "Recently opened"),
     "nav.videos": ("全部视频", "All videos"),
@@ -59,6 +62,7 @@ COPY: dict[str, tuple[str, str]] = {
     "leave.go": ("放弃修改并切换", "Discard changes and switch"),
     # ------------------------------------------------------------ 项目页
     "step.prepare": ("准备素材", "Prepare media"),
+    "step.import": ("导入素材", "Import media"),
     "step.transcribe": ("转写", "Transcribe"),
     "step.note": ("生成笔记", "Generate note"),
     "project.reprocess": ("重新处理", "Reprocess"),
@@ -557,7 +561,9 @@ COPY: dict[str, tuple[str, str]] = {
     "js.importing": ("正在导入 {name}，接着转码…", "Importing {name}, then transcoding…"),
     "js.opening": ("好了，正在打开笔记页…", "Done — opening the note…"),
     "js.import_failed": ("导入或转码失败了。", "Importing or transcoding failed."),
-    "js.transcoding": ("转码中…", "Transcoding…"),
+    "js.uploading_indeterminate": ("正在上传文件…", "Uploading file…"),
+    "js.stage_with_detail": ("{stage}：{detail}", "{stage}: {detail}"),
+    "js.import_failed_at": ("「{stage}」失败：{detail}", "Failed at “{stage}”: {detail}"),
     "js.import_saving_draft": ("正在先保存当前笔记草稿…", "Saving your current note draft first…"),
     "js.import_save_failed": (
         "新项目已导入到本地，但当前笔记的草稿保存失败，已留在本页没有跳转。请关闭此弹窗后检查或重新保存草稿：{error}",

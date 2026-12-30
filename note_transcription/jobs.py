@@ -35,6 +35,7 @@ class Job:
     exit_code: int | None = None
     lang: str = DEFAULT
     force: bool = False
+    current_step: str = ""
 
     def __post_init__(self) -> None:
         if isinstance(self.steps, str):
@@ -65,6 +66,7 @@ class Job:
             "exit_code": self.exit_code,
             "log": self.lines[-14:],
             "force": self.force,
+            "current_step": self.current_step,
         }
 
 
@@ -106,6 +108,7 @@ class Registry:
         with self._gate:
             try:
                 for step in job.steps:
+                    job.current_step = step
                     pipeline.run(
                         step, video, base_dir, job.report, force=force and step in FORCEABLE, lang=job.lang
                     )

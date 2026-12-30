@@ -155,7 +155,9 @@ class ProjectImportDialogTest(UploadTest):
                 with self.subTest(path=path, lang=lang):
                     status, body = self.request(path, headers={"Cookie": f"{i18n.COOKIE}={lang}"})
                     self.assertEqual(status, 200)
-                    for marker in ('id="importer"', 'id="drop"', 'id="pick"', 'class="import-link"'):
+                    for marker in ('id="importer"', 'id="drop"', 'id="pick"', 'class="import-link"',
+                                   'id="import-progress"', 'id="import-meter"', 'id="import-stages"',
+                                   'id="import-retry"', 'id="import-reselect"'):
                         self.assertEqual(body.count(marker), 1, f"{path} 上 {marker} 应恰好出现一次")
                     self.assertIn(i18n.t("index.drop", lang), body)
                     self.assertIn(i18n.t("index.drop_note", lang), body)
@@ -163,6 +165,9 @@ class ProjectImportDialogTest(UploadTest):
                     self.assertIn(i18n.t("import.formats", lang, formats=formats, mb=mb), body)
                     self.assertIn(i18n.t("import.cloud_note", lang), body)
                     self.assertIn(f'aria-label="{i18n.t("import.close", lang)}"', body)
+                    self.assertIn(f'>{i18n.t("import.retry", lang)}</button>', body)
+                    self.assertIn(f'>{i18n.t("import.reselect", lang)}</button>', body)
+                    self.assertIn(f'>{i18n.t("import.stage_upload", lang)}</li>', body)
                     for suffix in workbench.UPLOAD_SUFFIXES:
                         self.assertIn(suffix, body.split('id="pick"', 1)[1].split(">", 1)[0])
 
@@ -183,3 +188,49 @@ class ProjectImportDialogTest(UploadTest):
         self.assertEqual(status, 200)
         self.assertIn(f'/media/{data["project"]}/playback.mp4', page)
         self.assertIn('id="importer"', page)
+
+
+class ImportProgressJobTest(UploadTest):
+    def test_one_upload_creates_one_job_and_reports_real_current_step(self):
+        pid_before = {j.id for j in workbench.REGISTRY._jobs.values()}
+        status, text = self.upload("单任务进度.mp4", self.video.read_bytes())
+        self.assertEqual(status, 200, text)
+        data = json.loads(text)
+        seen_steps = set()
+        while True:
+            job_status, body = self.request(f"/job/{data['job']}")
+            self.assertEqual(job_status, 200)
+            snap = json.loads(body)
+            self.assertIn("current_step", snap)
+            seen_steps.add(snap["current_step"])
+            if snap["status"] != "running":
+                break
+            import time
+            time.sleep(0.1)
+        self.assertEqual(snap["status"], "done", snap["log"])
+        self.assertEqual(snap["step"], "import → prepare")
+        self.assertEqual(snap["current_step"], "prepare")
+        self.assertTrue(seen_steps <= {"", "import", "prepare"}, seen_steps)
+        jobs_now = [j for j in workbench.REGISTRY._jobs.values() if j.id not in pid_before]
+        self.assertEqual(len(jobs_now), 1, "一次上传操作只能生成一个处理任务")
+
+    def test_corrupted_mp4_fails_in_import_with_reason_and_can_retry_and_missing_job_is_404(self):
+        status, text = self.upload("损坏文件.mp4", b"definitely not an mp4 stream")
+        self.assertEqual(status, 200, text)
+        first = json.loads(text)
+        snap = self.wait(first["job"])
+        self.assertEqual(snap["status"], "failed")
+        self.assertEqual(snap["current_step"], "import")
+        self.assertTrue(snap["log"] and (snap["detail"] or "").strip(), snap)
+        self.assertIsNone(workbench.REGISTRY.running(first["project"]), "失败任务不应占用运行位卡死后续操作")
+        pid = first["project"]
+        self.assertFalse((self.tmp / "videos" / pid / "playback.mp4").is_file())
+
+        retry_status, retry_text = self.upload("损坏文件.mp4", b"definitely not an mp4 stream")
+        self.assertEqual(retry_status, 200, retry_text)
+        second = json.loads(retry_text)
+        self.assertNotEqual(second["job"], first["job"])
+        self.assertEqual(self.wait(second["job"])["status"], "failed")
+
+        missing_status, _ = self.request("/job/00000000")
+        self.assertEqual(missing_status, 404)

@@ -489,10 +489,18 @@ const up = document.getElementById("up");
 const importer = document.getElementById("importer");
 const importOpen = document.querySelector(".import-link");
 const importClose = document.getElementById("import-close");
+const importProgress = document.getElementById("import-progress");
+const importMeter = document.getElementById("import-meter");
+const importStages = document.getElementById("import-stages");
+const importRecovery = document.getElementById("import-recovery");
+const importRetry = document.getElementById("import-retry");
+const importReselect = document.getElementById("import-reselect");
+const POLL_MAX_FAILURES = 3;
 let importSession = 0;
 let importBusy = false;
 let activeUpload = null;
 let importReturnFocus = null;
+let lastFile = null;
 
 if (importer && importOpen) {
   importOpen.addEventListener("click", (event) => {
@@ -502,10 +510,9 @@ if (importer && importOpen) {
     importSession += 1;
     importBusy = false;
     activeUpload = null;
+    lastFile = null;
     pick.value = "";
-    up.hidden = true;
-    up.textContent = "";
-    up.className = "";
+    resetImportUi();
     if (clip) clip.pause();
     importer.showModal();
     drop?.focus({ preventScroll: true });
@@ -635,42 +642,121 @@ if (drop && pick && up) {
   });
 }
 
+function resetImportUi() {
+  if (!up) return;
+  up.hidden = true;
+  up.textContent = "";
+  up.className = "";
+  if (importProgress) importProgress.hidden = true;
+  if (importMeter) {
+    importMeter.hidden = false;
+    importMeter.value = 0;
+  }
+  importStages?.querySelectorAll("li").forEach((li) => { li.className = ""; });
+  if (importRecovery) importRecovery.hidden = true;
+}
+
+function stageItem(name) {
+  return importStages ? importStages.querySelector(`li[data-stage="${name}"]`) : null;
+}
+
+function stageLabel(name) {
+  return stageItem(name)?.textContent || name;
+}
+
+function showImportProgress(stageName, pct) {
+  if (!importProgress || !importMeter) return;
+  importProgress.hidden = false;
+  importMeter.hidden = false;
+  if (importRecovery) importRecovery.hidden = true;
+  importStages?.querySelectorAll("li").forEach((li) => {
+    const name = li.dataset.stage;
+    const order = ["upload", "import", "prepare"].indexOf(name);
+    const activeOrder = ["upload", "import", "prepare"].indexOf(stageName);
+    li.className = order < activeOrder ? "done" : (name === stageName ? "on" : "");
+  });
+  if (pct === null) {
+    importMeter.removeAttribute("value");
+  } else {
+    importMeter.value = pct;
+  }
+}
+
+function failImport(message, failedStage) {
+  importBusy = false;
+  if (importProgress) importProgress.hidden = false;
+  if (importMeter) importMeter.hidden = true;
+  if (importRecovery) importRecovery.hidden = false;
+  importStages?.querySelectorAll("li").forEach((li) => {
+    li.classList.remove("on");
+    if (li.dataset.stage === failedStage) li.classList.add("failed");
+  });
+  say(message, true);
+}
+
+if (importRetry) {
+  importRetry.addEventListener("click", () => {
+    if (importBusy) return;
+    if (lastFile) send(lastFile);
+    else pick?.click();
+  });
+}
+if (importReselect) {
+  importReselect.addEventListener("click", () => {
+    if (!pick || importBusy) return;
+    pick.value = "";
+    pick.click();
+  });
+}
+
 function send(file) {
   if (!importer || !importer.open || importBusy) return;
   importBusy = true;
+  lastFile = file;
   const session = importSession;
-  up.hidden = false;
-  up.className = "";
+  showImportProgress("upload", 0);
+  say(t("js.uploading", {pct: 0}));
   const xhr = new XMLHttpRequest();
   activeUpload = xhr;
   xhr.open("POST", "/upload");
   xhr.setRequestHeader("X-File-Name", encodeURIComponent(file.name));
   xhr.upload.onprogress = (event) => {
     if (session !== importSession) return;
-    if (event.lengthComputable) say(t("js.uploading", {pct: Math.round((event.loaded / event.total) * 100)}));
+    if (event.lengthComputable) {
+      const pct = Math.round((event.loaded / event.total) * 100);
+      showImportProgress("upload", pct);
+      say(t("js.uploading", {pct}));
+    } else {
+      showImportProgress("upload", null);
+      say(t("js.uploading_indeterminate"));
+    }
+  };
+  xhr.upload.onload = () => {
+    if (session !== importSession) return;
+    showImportProgress("import", null);
+    say(t("js.importing", {name: file.name}));
   };
   xhr.onload = () => {
     if (session !== importSession) return;
     activeUpload = null;
     const note = xhr.responseText || t("js.upload_failed");
     if (xhr.status !== 200) {
-      importBusy = false;
-      return say(note, true);
+      failImport(note, "upload");
+      return;
     }
     let data;
     try {
       data = JSON.parse(note);
     } catch (error) {
-      importBusy = false;
-      return say(t("js.not_json"), true);
+      failImport(t("js.not_json"), "upload");
+      return;
     }
     watch(data, session);
   };
   xhr.onerror = () => {
     if (session !== importSession) return;
     activeUpload = null;
-    importBusy = false;
-    say(t("js.upload_cut"), true);
+    failImport(t("js.upload_cut"), "upload");
   };
   xhr.onabort = () => {
     if (session !== importSession) return;
@@ -681,33 +767,56 @@ function send(file) {
 }
 
 async function watch(data, session) {
+  showImportProgress("import", null);
   say(t("js.importing", {name: data.name}));
+  let pollFailures = 0;
+  let activeStage = "import";
   for (;;) {
     if (session !== importSession || !importer.open) return;
     const reply = await fetch(`/job/${data.job}`).catch(() => null);
     if (session !== importSession || !importer.open) return;
     if (!reply) {
-      importBusy = false;
-      return say(t("js.no_response"), true);
+      pollFailures += 1;
+      if (pollFailures >= POLL_MAX_FAILURES) return failImport(t("js.no_response"), activeStage);
+      say(t("js.no_response"));
+      await new Promise((done) => setTimeout(done, 500));
+      continue;
     }
+    if (reply.status === 404) return failImport(t("js.job_gone"), activeStage);
     const snap = reply.ok ? await reply.json().catch(() => null) : null;
     if (!snap) {
-      importBusy = false;
-      return say(t("js.job_gone"), true);
+      pollFailures += 1;
+      if (pollFailures >= POLL_MAX_FAILURES) return failImport(t("js.job_gone"), activeStage);
+      await new Promise((done) => setTimeout(done, 500));
+      continue;
     }
+    pollFailures = 0;
+    if (snap.current_step === "import" || snap.current_step === "prepare") activeStage = snap.current_step;
     if (snap.status === "done") {
       if (session !== importSession || !importer.open) return;
+      if (importProgress) importProgress.hidden = false;
+      if (importMeter) {
+        importMeter.hidden = false;
+        importMeter.value = 100;
+      }
+      if (importRecovery) importRecovery.hidden = true;
+      importStages?.querySelectorAll("li").forEach((li) => { li.className = "done"; });
       importBusy = false;
       say(t("js.opening"));
       await openImportedProject(data.project);
       return;
     }
     if (snap.status === "failed") {
-      importBusy = false;
-      return say(snap.detail || t("js.import_failed"), true);
+      if (session !== importSession || !importer.open) return;
+      const failedStage = snap.current_step === "prepare" ? "prepare" : "import";
+      return failImport(t("js.import_failed_at", {
+        stage: stageLabel(failedStage),
+        detail: snap.detail || t("js.import_failed"),
+      }), failedStage);
     }
-    say(snap.detail || t("js.transcoding"));
-    await new Promise((done) => setTimeout(done, 700));
+    showImportProgress(activeStage, null);
+    say(t("js.stage_with_detail", {stage: stageLabel(activeStage), detail: snap.detail || stageLabel(activeStage)}));
+    await new Promise((done) => setTimeout(done, 500));
   }
 }
 
@@ -728,6 +837,7 @@ async function openImportedProject(targetPid) {
       return;
     }
   }
+  try { sessionStorage.setItem("nt-import-autoplay", targetPid); } catch {}
   location.href = targetUrl;
 }
 
@@ -1070,4 +1180,15 @@ function setFocus(on) {
   document.body.classList.toggle("focus", on);
   localStorage.setItem("nt-focus", on ? "on" : "off");
   focusButton.textContent = t(on ? "js.focus_on" : "js.focus_off");
+}
+
+// 导入完成跳转到新项目时自动尝试播放一次；一次性标记，手动刷新不触发
+if (clip && id) {
+  try {
+    if (sessionStorage.getItem("nt-import-autoplay") === id) {
+      sessionStorage.removeItem("nt-import-autoplay");
+      const playing = clip.play();
+      if (playing && playing.catch) playing.catch(() => {});
+    }
+  } catch {}
 }
