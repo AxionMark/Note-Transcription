@@ -63,6 +63,44 @@ COPY: dict[str, tuple[str, str]] = {
     # ------------------------------------------------------------ 项目页
     "step.prepare": ("准备素材", "Prepare media"),
     "step.import": ("导入素材", "Import media"),
+    "guide.next_prepare": (
+        "下一步：准备素材（在本机生成播放视频与音频，不上传任何内容）。",
+        "Next: prepare media locally (creates playback video and audio on this machine; nothing is uploaded).",
+    ),
+    "guide.next_transcribe": (
+        "下一步：转写。确认后会把音频切片发送给配置的转写服务。",
+        "Next: transcribe. Audio chunks are sent to your configured transcription service after confirmation.",
+    ),
+    "guide.next_note": (
+        "下一步：生成笔记。确认后会把转写文本发送给配置的笔记生成服务。",
+        "Next: generate note. Transcript text is sent to your configured note service after confirmation.",
+    ),
+    "guide.all_done": (
+        "笔记已生成，可直接回看、搜索原文或编辑导出；如需重做可在下方勾选覆盖重做。",
+        "Note is ready — review, search the transcript, or edit and export below. Use Overwrite below to redo.",
+    ),
+    "guide.tag_next": ("下一步", "Next step"),
+    "guide.tag_ready": ("可运行", "Ready"),
+    "guide.tag_done": ("已有产物", "Done"),
+    "guide.tag_blocked": ("缺前置产物", "Missing prerequisite"),
+    "guide.why_prepare": ("只在本机运行 ffmpeg，在本机生成音频。", "Runs ffmpeg locally to create playback and audio."),
+    "guide.next_why_transcribe": (
+        "音频已就绪，确认用量后即可上传音频切片转写。",
+        "Audio is ready; confirm usage to upload audio chunks and transcribe.",
+    ),
+    "guide.next_why_note": (
+        "转写文本已就绪，确认用量后即可生成笔记。",
+        "Transcript text is ready; confirm usage to generate the note.",
+    ),
+    "guide.why_done": ("本地已有该步骤产物；未勾选覆盖重做时直接复用。", "Output for this step exists locally; reused unless Overwrite is ticked."),
+    "guide.why_need_audio": (
+        "缺少准备素材生成的音频：先运行「准备素材」，再启动转写。",
+        "Audio from Prepare media is missing: run Prepare media first, then Transcribe.",
+    ),
+    "guide.why_need_transcript": (
+        "缺少转写文本（transcript.json）：先完成「转写」，再生成笔记。",
+        "Transcript text (transcript.json) is missing: run Transcribe first, then Generate note.",
+    ),
     "step.transcribe": ("转写", "Transcribe"),
     "step.note": ("生成笔记", "Generate note"),
     "project.reprocess": ("重新处理", "Reprocess"),
@@ -519,12 +557,12 @@ COPY: dict[str, tuple[str, str]] = {
         "Content: ignore cache and re-upload all {total} local {fmt} audio chunks (~{size}).",
     ),
     "js.plan_note_sentence": (
-        "发送内容：转写句子 {count} 句，共 {chars} 字文本。",
-        "Content: {count} transcript sentences ({chars} characters of text).",
+        "发送内容：转写文本（按句子计 {count} 句，共 {chars} 字）。",
+        "Content: transcript text ({count} sentences, {chars} characters).",
     ),
     "js.plan_note_chunk": (
-        "发送内容：转写片段 {count} 段，共 {chars} 字文本。",
-        "Content: {count} transcript chunks ({chars} characters of text).",
+        "发送内容：转写文本（按片段计 {count} 段，共 {chars} 字）。",
+        "Content: transcript text ({count} chunks, {chars} characters).",
     ),
     "js.plan_note_new": ("本地将新建 note.md。", "This creates note.md locally."),
     "js.plan_note_keep": (
@@ -537,9 +575,18 @@ COPY: dict[str, tuple[str, str]] = {
         "This replaces note.md (including your edits); the current file is backed up to {backup} first.",
     ),
     "js.spend_warning": (
-        "继续后将调用云端服务，花你 key 的额度。取消则不启动任务、不发送任何内容、不改动笔记。",
-        "Continuing calls a cloud service and spends your key's quota."
+        "继续后将调用上述云端服务，可能按用量产生费用（花你 key 的额度）。取消则不启动任务、不发送任何内容、不改动笔记。",
+        "Continuing calls the cloud service above and may incur usage charges on your key's quota."
         " Cancel starts no job, sends nothing and leaves the note untouched.",
+    ),
+    "js.poll_retrying": (
+        "进度查询暂时断开，正在重连（{n}/{max}）…",
+        "Progress connection lost, reconnecting ({n}/{max})…",
+    ),
+    "js.poll_lost": ("进度查询中断", "Progress updates interrupted"),
+    "js.poll_lost_detail": (
+        "连续查询不到任务进度，已停止等待并放开按钮。服务器上的任务可能仍在运行或已完成，请先确认再手动重试；重试前仍会要求确认云端调用，不会静默重发。",
+        "Could not reach task progress repeatedly; stopped waiting and re-enabled controls. The job on the server may still be running or already done — check before retrying. Retrying asks for cloud confirmation first and never resends silently.",
     ),
     "js.spend_cancel": ("取消", "Cancel"),
     "js.spend_ok": ("继续并调用云端", "Continue and call cloud"),

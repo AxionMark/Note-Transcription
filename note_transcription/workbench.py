@@ -588,8 +588,12 @@ def page_html(project: Project, lang: str = i18n.DEFAULT) -> str:
     job_body = ""
     if last:
         snap = last.snapshot()
-        job_attrs = f' data-job-id="{escape(snap["job"])}" data-job-status="{escape(snap["status"])}"'
+        job_attrs = (
+            f' data-job-id="{escape(snap["job"])}" data-job-status="{escape(snap["status"])}"'
+            f' data-job-step="{escape(snap["step"])}" data-job-force="{"1" if snap["force"] else "0"}"'
+        )
         job_body = job_html(snap, lang)
+    next_hint, guide_html, steps_html = step_guide_html(project, note_exists, lang)
     head = (
         f'<header><button type="button" class="sidebar-open" aria-controls="sidebar" aria-expanded="false" aria-label="{_copy("js.sidebar_expand", lang)}">☰</button>'
         f'<a href="/">{_copy("index.title", lang)}</a><i>/</i><b>{escape(summary["name"])}</b>'
@@ -597,12 +601,10 @@ def page_html(project: Project, lang: str = i18n.DEFAULT) -> str:
         f'<details class="run" id="process-tools"{" open" if tools_open else ""}>'
         f'<summary id="tools-summary"><span class="tools-entry">{entry_label}</span>'
         f'<span id="job-compact" role="status" aria-live="polite">{escape(compact_text)}</span></summary>'
-        '<div class="run-body"><div class="steps">'
-        f'<button type="button" data-step="prepare">{_copy("step.prepare", lang)}</button>'
-        f'<button type="button" data-step="transcribe">{_copy("step.transcribe", lang)}</button>'
-        f'<button type="button" data-step="note">{_copy("step.note", lang)}</button>'
+        f'<div class="run-body"><p id="next-step-hint" class="next-step-hint">{escape(next_hint)}</p><div class="steps">'
+        + steps_html +
         f'<label><input type="checkbox" id="force">{_copy("project.force", lang)}</label>'
-        f'</div><p class="reuse-hint">{_copy("project.reuse_hint", lang)}</p>'
+        f'</div>{guide_html}<p class="reuse-hint">{_copy("project.reuse_hint", lang)}</p>'
         f'<p class="spend">{_copy("project.spend", lang)}</p>'
         f'<output id="job" class="{escape(last_status)}"{job_attrs}{"" if last else " hidden"}>{job_body}</output></div>'
         "</details>"
@@ -662,6 +664,47 @@ def page_html(project: Project, lang: str = i18n.DEFAULT) -> str:
         base_dir=project.root.parent.parent,
         current_pid=summary["id"],
     )
+
+
+def step_guide_html(project: Project, note_exists: bool, lang: str) -> tuple[str, str, str]:
+    record = project.read_source() or {}
+    has_audio = bool((record.get("artifacts") or {}).get("audio"))
+    has_transcript = (project.root / TRANSCRIPT_FILE).is_file()
+    if not has_audio:
+        next_step, next_hint = "prepare", _copy("guide.next_prepare", lang)
+    elif not has_transcript:
+        next_step, next_hint = "transcribe", _copy("guide.next_transcribe", lang)
+    elif not note_exists:
+        next_step, next_hint = "note", _copy("guide.next_note", lang)
+    else:
+        next_step, next_hint = "", _copy("guide.all_done", lang)
+
+    spec = [
+        ("prepare", False, "step.prepare", "guide.why_prepare", "guide.why_prepare"),
+        ("transcribe", not has_audio, "step.transcribe", "guide.next_why_transcribe", "guide.why_need_audio"),
+        ("note", not has_transcript, "step.note", "guide.next_why_note", "guide.why_need_transcript"),
+    ]
+    buttons: list[str] = []
+    items: list[str] = []
+    for name, blocked, label_key, next_why, blocked_why in spec:
+        done = has_audio if name == "prepare" else has_transcript if name == "transcribe" else note_exists
+        if blocked:
+            tag_key, cls, why = "guide.tag_blocked", "is-blocked", blocked_why
+        elif done and name != next_step:
+            tag_key, cls, why = "guide.tag_done", "is-done", "guide.why_done"
+        elif name == next_step:
+            tag_key, cls, why = "guide.tag_next", "is-next", next_why
+        else:
+            tag_key, cls, why = "guide.tag_ready", "is-ready", next_why
+        block_attr = ' data-blocked="1" disabled' if blocked else ""
+        buttons.append(f'<button type="button" data-step="{name}"{block_attr}>{_copy(label_key, lang)}</button>')
+        items.append(
+            f'<li data-guide-step="{name}" class="{cls}">'
+            f'<span class="guide-tag">{_copy(tag_key, lang)}</span>'
+            f'<span class="guide-why">{_copy(why, lang)}</span></li>'
+        )
+    guide_html = f'<ul class="step-guide" id="step-guide">{"".join(items)}</ul>'
+    return next_hint, guide_html, "".join(buttons)
 
 
 def job_html(snap: dict, lang: str) -> str:

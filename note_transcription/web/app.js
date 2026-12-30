@@ -223,10 +223,10 @@ function toggleFullscreen() {
   else if (clip.requestFullscreen) clip.requestFullscreen();
 }
 
-// 从页面触发真实流水线：云步骤先本地估算用量并弹窗确认，再轮询进度（工单 #16）
+// 从页面触发真实流水线：引导状态按本地产物计算，云步骤先预估确认，再轮询进度（工单 #16 / #20）
 const panel = document.getElementById("job");
 const force = document.getElementById("force");
-const buttons = Array.from(document.querySelectorAll(".steps button"));
+const stepsBox = document.querySelector(".steps");
 const processTools = document.getElementById("process-tools");
 const compactStatus = document.getElementById("job-compact");
 const spendDialog = document.getElementById("spend-dialog");
@@ -234,16 +234,38 @@ const spendLines = document.getElementById("spend-lines");
 const spendWarning = document.getElementById("spend-warning");
 const spendOk = document.getElementById("spend-ok");
 const spendCancel = document.getElementById("spend-cancel");
+const POLL_RECONNECT_MAX = 3;
 let previewing = false;
+let submitting = false;
+let jobRunning = false;
 
-buttons.forEach((button) => {
-  button.addEventListener("click", () => start(button.dataset.step));
-});
+function stepButtons() {
+  return stepsBox ? Array.from(stepsBox.querySelectorAll("button[data-step]")) : [];
+}
+
+function syncButtons(running) {
+  stepButtons().forEach((button) => {
+    button.disabled = Boolean(running || button.dataset.blocked === "1");
+  });
+}
+
+function stepLabel(step) {
+  const btn = stepButtons().find((b) => b.dataset.step === step);
+  return btn ? btn.textContent : step;
+}
+
+if (stepsBox) {
+  stepsBox.addEventListener("click", (event) => {
+    const btn = event.target.closest("button[data-step]");
+    if (!btn || btn.disabled) return;
+    start(btn.dataset.step);
+  });
+}
 
 if (panel) {
   panel.addEventListener("click", (event) => {
     const retry = event.target.closest(".retry-step");
-    if (retry && panel.contains(retry)) start(retry.dataset.retryStep, retry.dataset.retryForce === "1");
+    if (retry && panel.contains(retry) && !retry.disabled) start(retry.dataset.retryStep, retry.dataset.retryForce === "1");
   });
 }
 
@@ -259,12 +281,17 @@ if (spendOk && spendDialog && spendCancel) {
 }
 
 if (panel && panel.dataset.jobStatus === "running" && panel.dataset.jobId) {
-  buttons.forEach((button) => (button.disabled = true));
-  poll(panel.dataset.jobId);
+  jobRunning = true;
+  syncButtons(true);
+  poll(
+    panel.dataset.jobId,
+    ["prepare", "transcribe", "note"].includes(panel.dataset.jobStep) ? panel.dataset.jobStep : "",
+    panel.dataset.jobForce === "1",
+  );
 }
 
 async function start(step, redoOverride) {
-  if (previewing) return;
+  if (previewing || submitting || jobRunning) return;
   const redo = typeof redoOverride === "boolean" ? redoOverride : Boolean(force && force.checked);
   if (step === "prepare") return runJob(step, redo);
 
@@ -280,12 +307,12 @@ async function start(step, redoOverride) {
   previewing = false;
   if (!reply || !reply.ok) {
     const detail = reply ? (await reply.text()).slice(0, 300) : t("js.no_response");
-    show({ status: "failed", stage: reply ? t("js.not_started") : t("js.plan_failed"), detail: detail, log: [] });
+    show({ status: "failed", stage: reply ? t("js.not_started") : t("js.plan_failed"), detail, log: [], step, force: redo });
     return;
   }
   const plan = await reply.json().catch(() => null);
   if (!plan) {
-    show({ status: "failed", stage: t("js.plan_failed"), detail: t("js.not_json"), log: [] });
+    show({ status: "failed", stage: t("js.plan_failed"), detail: t("js.not_json"), log: [], step, force: redo });
     return;
   }
 
@@ -343,6 +370,10 @@ function confirmSpend(lines, infoOnly) {
 }
 
 async function runJob(step, redo) {
+  if (jobRunning) return;
+  submitting = true;
+  jobRunning = true;
+  syncButtons(true);
   let reply;
   try {
     reply = await fetch(`/run/${id}`, {
@@ -351,7 +382,13 @@ async function runJob(step, redo) {
       body: JSON.stringify({ step: step, force: redo }),
     });
   } catch (error) {
-    return show({ status: "failed", stage: t("js.no_server"), detail: String(error), log: [] });
+    reply = null;
+  }
+  submitting = false;
+  if (!reply) {
+    jobRunning = false;
+    syncButtons(false);
+    return show({ status: "failed", stage: t("js.no_server"), detail: t("js.no_response"), log: [], step, force: redo });
   }
   const raw = await reply.text();
   let data = null;
@@ -360,28 +397,86 @@ async function runJob(step, redo) {
   } catch (error) {
     data = null;
   }
-  if (!reply.ok) {
-    return show({ status: "failed", stage: t("js.not_started"), detail: (data && data.job) || raw, log: [] });
+  if (!reply.ok || !data || !data.job) {
+    jobRunning = false;
+    syncButtons(false);
+    return show({
+      status: "failed",
+      stage: t("js.not_started"),
+      detail: (data && data.job) || raw,
+      log: [],
+      step,
+      force: redo,
+    });
   }
-  buttons.forEach((button) => (button.disabled = true));
-  show({ status: "running", stage: t("js.queued"), detail: "", log: [] });
-  poll(data.job);
+  show({ status: "running", stage: t("js.queued"), detail: "", log: [], current_step: step });
+  poll(data.job, step, redo);
 }
 
-async function poll(name) {
+async function poll(name, stepHint, forceHint) {
+  jobRunning = true;
+  let failures = 0;
   for (;;) {
-    const reply = await fetch(`/job/${name}`);
-    if (!reply.ok) {
-      // 服务重启过就查不到这个任务了，别把按钮永久按住
-      buttons.forEach((button) => (button.disabled = false));
-      return show({ status: "failed", stage: t("js.job_gone"), detail: t("js.job_gone_detail"), log: [] });
+    let reply = null;
+    try {
+      reply = await fetch(`/job/${name}`);
+    } catch (error) {
+      reply = null;
+    }
+    if (!reply || !reply.ok) {
+      if (reply && reply.status === 404) {
+        jobRunning = false;
+        syncButtons(false);
+        return show({
+          status: "failed",
+          stage: t("js.job_gone"),
+          detail: t("js.job_gone_detail"),
+          log: [],
+          step: stepHint,
+          force: forceHint,
+        });
+      }
+      failures += 1;
+      if (failures >= POLL_RECONNECT_MAX) {
+        jobRunning = false;
+        syncButtons(false);
+        return show({
+          status: "failed",
+          stage: t("js.poll_lost"),
+          detail: t("js.poll_lost_detail"),
+          log: [],
+          step: stepHint,
+          force: forceHint,
+        });
+      }
+      if (compactStatus) compactStatus.textContent = t("js.poll_retrying", { n: failures, max: POLL_RECONNECT_MAX });
+      await new Promise((done) => setTimeout(done, 700));
+      continue;
     }
     const snap = await reply.json().catch(() => null);
-    if (!snap) return;
+    if (!snap) {
+      failures += 1;
+      if (failures >= POLL_RECONNECT_MAX) {
+        jobRunning = false;
+        syncButtons(false);
+        return show({
+          status: "failed",
+          stage: t("js.poll_lost"),
+          detail: t("js.poll_lost_detail"),
+          log: [],
+          step: stepHint,
+          force: forceHint,
+        });
+      }
+      await new Promise((done) => setTimeout(done, 700));
+      continue;
+    }
+    failures = 0;
     show(snap);
     if (snap.status !== "running") {
+      jobRunning = false;
       if (snap.status === "done") await refreshAfterJob();
-      buttons.forEach((button) => (button.disabled = false));
+      syncButtons(false);
       return;
     }
     await new Promise((done) => setTimeout(done, 700));
@@ -394,7 +489,8 @@ async function refreshAfterJob() {
   const reloadWithState = () => {
     try {
       const state = { lang: window.NT.lang, time: clip?.currentTime };
-      if (editor && !editor.hidden && richEditor && !richEditor.hidden) state.draft = richEditor.innerHTML;
+      if (richEditor && !richEditor.hidden) state.draft = richEditor.innerHTML;
+      else if (editor && !editor.hidden) state.draft = editor.value;
       sessionStorage.setItem("nt-language-switch:" + id, JSON.stringify(state));
     } catch {
       // sessionStorage 不可用时照常重载，只是不恢复编辑草稿
@@ -419,6 +515,33 @@ async function refreshAfterJob() {
     const nextExport = nextDoc.querySelector("header .header-export");
     if (nextExport) document.querySelector("header .lang")?.before(nextExport.cloneNode(true));
   }
+  const nextHint = nextDoc.getElementById("next-step-hint");
+  const curHint = document.getElementById("next-step-hint");
+  if (nextHint && curHint) curHint.textContent = nextHint.textContent;
+  const nextGuide = nextDoc.getElementById("step-guide");
+  const curGuide = document.getElementById("step-guide");
+  if (nextGuide && curGuide) curGuide.innerHTML = nextGuide.innerHTML;
+  nextDoc.querySelectorAll('.steps button[data-step]').forEach((nextBtn) => {
+    const curBtn = stepsBox && stepsBox.querySelector(`button[data-step="${nextBtn.dataset.step}"]`);
+    if (curBtn) {
+      curBtn.dataset.blocked = nextBtn.dataset.blocked || "";
+      curBtn.disabled = nextBtn.disabled;
+    }
+  });
+
+  // 原文列表同步刷新：首次转写完成后不用手动刷新就能展开/搜索原文（保留原搜索词与展开状态）
+  const apiReply = await fetch(`/api/${id}`).catch(() => null);
+  if (apiReply && apiReply.ok) {
+    const apiData = await apiReply.json().catch(() => null);
+    if (apiData) {
+      shape(apiData);
+      render(query ? query.value : "");
+    }
+  }
+  const nextPrecision = nextDoc.querySelector("#source .hint");
+  const curPrecision = document.querySelector("#source .hint");
+  if (nextPrecision && curPrecision) curPrecision.textContent = nextPrecision.textContent;
+
   const editing = (editor && !editor.hidden) || (richEditor && !richEditor.hidden);
   const nextView = nextDoc.getElementById("view");
   if (editing || !view || !nextView) {
@@ -449,7 +572,10 @@ function show(snap) {
   panel.dataset.jobStatus = snap.status || "";
   if (snap.job) panel.dataset.jobId = snap.job;
   const b = document.createElement("b");
-  b.textContent = snap.stage || "";
+  const runningStep = ["prepare", "transcribe", "note"].includes(snap.current_step) ? snap.current_step : "";
+  b.textContent = snap.status === "running" && runningStep
+    ? `${stepLabel(runningStep)} · ${snap.stage || ""}`
+    : (snap.stage || "");
   const span = document.createElement("span");
   span.textContent = snap.detail || "";
   const ul = document.createElement("ul");

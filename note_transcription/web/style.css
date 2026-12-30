@@ -693,6 +693,57 @@ details.run[open] > summary::before {
   padding-bottom: 8px;
 }
 
+.next-step-hint {
+  margin: 6px 0 8px;
+  padding: 6px 10px;
+  border-radius: 6px;
+  background: var(--accent-soft);
+  color: #1a3d6e;
+  font-size: 13px;
+}
+
+.step-guide {
+  list-style: none;
+  margin: 8px 0 2px;
+  padding: 0;
+  display: grid;
+  gap: 4px;
+  font-size: 12px;
+}
+
+.step-guide li {
+  display: flex;
+  gap: 8px;
+  align-items: baseline;
+}
+
+.guide-tag {
+  flex: none;
+  min-width: 68px;
+  font-weight: 600;
+  color: var(--muted);
+}
+
+.step-guide li.is-next .guide-tag {
+  color: var(--accent);
+}
+
+.step-guide li.is-done .guide-tag {
+  color: #15803d;
+}
+
+.step-guide li.is-blocked .guide-tag {
+  color: #b45309;
+}
+
+.guide-why {
+  color: var(--muted);
+}
+
+.step-guide li.is-blocked .guide-why {
+  color: #92400e;
+}
+
 .steps {
   display: flex;
   align-items: center;

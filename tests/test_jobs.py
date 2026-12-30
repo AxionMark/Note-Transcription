@@ -17,7 +17,7 @@ from unittest import mock
 from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 
-from note_transcription import jobs, workbench
+from note_transcription import i18n, jobs, workbench
 from note_transcription.cli import main
 from note_transcription.storage import open_project
 from tests.test_transcribe import TEST_KEY, make_video
@@ -323,6 +323,56 @@ class RegistryTest(JobTest):
             release.set()
             self.wait(first.id)
             self.wait(second.id)
+
+
+class ProcessGuidanceTest(JobTest):
+    """工单 #20：四种本地产物状态下，下一步提示、可用按钮与缺前置原因一致（中英双语）。"""
+
+    def page(self, lang: str = "zh") -> str:
+        return self.request(f"/p/{self.project.root.name}", headers={"Cookie": f"nt-lang={lang}"})[1]
+
+    def test_only_imported_blocks_cloud_steps_and_explains_missing_audio_and_transcript(self):
+        page = self.page()
+        self.assertIn('<details class="run" id="process-tools" open>', page)
+        self.assertIn(i18n.t("guide.next_prepare", "zh"), page)
+        self.assertIn('data-guide-step="prepare" class="is-next"', page)
+        self.assertIn('<button type="button" data-step="prepare">', page)
+        self.assertIn('<button type="button" data-step="transcribe" data-blocked="1" disabled>', page)
+        self.assertIn('<button type="button" data-step="note" data-blocked="1" disabled>', page)
+        self.assertIn(i18n.t("guide.why_need_audio", "zh"), page)
+        self.assertIn(i18n.t("guide.why_need_transcript", "zh"), page)
+
+        en = self.page("en")
+        self.assertIn(i18n.t("guide.next_prepare", "en"), en)
+        self.assertIn(i18n.t("guide.why_need_audio", "en"), en)
+        self.assertIn(i18n.t("guide.why_need_transcript", "en"), en)
+
+    def test_prepared_transcript_and_note_states_move_next_step_and_unblock_buttons(self):
+        self.assertEqual(self.run_cli("prepare")[0], 0)
+        page = self.page()
+        self.assertIn(i18n.t("guide.next_transcribe", "zh"), page)
+        self.assertIn('data-guide-step="transcribe" class="is-next"', page)
+        self.assertIn('<button type="button" data-step="transcribe">', page)
+        self.assertIn(i18n.t("guide.next_why_transcribe", "zh"), page)
+        self.assertIn('<button type="button" data-step="note" data-blocked="1" disabled>', page)
+
+        self.project.write_json("transcript.json", {
+            "schema_version": 2,
+            "segments": [{"index": 1, "start": 0.0, "end": 3.0, "duration": 3.0, "text": "引导测试原文"}],
+        })
+        page = self.page()
+        self.assertIn(i18n.t("guide.next_note", "zh"), page)
+        self.assertIn('data-guide-step="note" class="is-next"', page)
+        self.assertIn('<button type="button" data-step="note">', page)
+        self.assertNotIn('data-blocked="1"', page)
+
+        self.project.write_text("note.md", "# 已有笔记标题\n\n- 要点 [00:00](#seg-1)\n")
+        done = self.page()
+        self.assertIn('<details class="run" id="process-tools">', done)
+        self.assertIn(i18n.t("guide.all_done", "zh"), done)
+        self.assertIn("已有笔记标题", done)
+        self.assertNotIn('data-blocked="1"', done)
+        self.assertIn(i18n.t("guide.all_done", "en"), self.page("en"))
 
 
 if __name__ == "__main__":
