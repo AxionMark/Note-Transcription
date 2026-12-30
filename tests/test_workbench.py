@@ -70,7 +70,8 @@ class WorkbenchTest(unittest.TestCase):
             with urllib.request.urlopen(request, timeout=10) as reply:
                 return reply.status, dict(reply.headers), reply.read()
         except urllib.error.HTTPError as exc:
-            return exc.code, dict(exc.headers), exc.read()
+            with exc:
+                return exc.code, dict(exc.headers), exc.read()
 
     def text(self, path: str) -> str:
         return self.get(path)[2].decode("utf-8")

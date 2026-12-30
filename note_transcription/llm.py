@@ -100,7 +100,7 @@ def _post(
         with urllib.request.urlopen(request, timeout=timeout) as response:
             return json.loads(response.read().decode("utf-8"))
     except urllib.error.HTTPError as exc:
-        detail = error_detail(exc.read())
+        detail = error_detail(exc, api_key)
         if exc.code in RETRY_STATUS:
             raise LlmRetry(t("net.status", lang, code=exc.code, detail=detail)) from exc
         raise LlmError(t("net.status", lang, code=exc.code, detail=detail)) from exc
@@ -203,7 +203,7 @@ def test_connection(provider: LlmProvider, api_key: str, timeout: float = 15.0, 
         with urllib.request.urlopen(request, timeout=timeout) as response:
             raw = response.read()
     except urllib.error.HTTPError as exc:
-        detail = error_detail(exc.read()).replace(api_key, "***")
+        detail = error_detail(exc, api_key)
         if exc.code in (401, 403):
             return {"ok": False, "kind": "auth", "message": t("llm_set.err_auth", lang, code=exc.code, detail=detail)}
         if exc.code == 404 or (exc.code == 400 and "model" in detail.lower()):

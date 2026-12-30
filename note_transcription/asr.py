@@ -39,8 +39,9 @@ class AsrRetry(Exception):
     """值得再试一次的临时故障。"""
 
 
-def error_detail(payload: bytes) -> str:
-    raw = payload.decode("utf-8", "replace").strip()
+def error_detail(error: urllib.error.HTTPError, api_key: str) -> str:
+    with error:
+        raw = error.read().decode("utf-8", "replace").strip()
     text = raw
     try:
         body = json.loads(raw)
@@ -55,7 +56,7 @@ def error_detail(payload: bytes) -> str:
             if isinstance(value, dict) and isinstance(value.get("message"), str):
                 text = value["message"]
                 break
-    compact = " ".join(text.split())
+    compact = " ".join(text.replace(api_key, "***").split())
     return compact if len(compact) <= MAX_MESSAGE_CHARS else compact[:MAX_MESSAGE_CHARS] + "…"
 
 
@@ -105,7 +106,7 @@ def _post(
         with urllib.request.urlopen(request, timeout=timeout) as response:
             return json.loads(response.read().decode("utf-8"))
     except urllib.error.HTTPError as exc:
-        detail = error_detail(exc.read())
+        detail = error_detail(exc, api_key)
         if exc.code in RETRY_STATUS:
             raise AsrRetry(t("net.status", lang, code=exc.code, detail=detail)) from exc
         raise AsrError(t("net.status", lang, code=exc.code, detail=detail)) from exc
@@ -202,7 +203,7 @@ def test_connection(provider: Provider, api_key: str, timeout: float = 15.0, lan
         with urllib.request.urlopen(request, timeout=timeout) as response:
             raw = response.read()
     except urllib.error.HTTPError as exc:
-        detail = error_detail(exc.read()).replace(api_key, "***")
+        detail = error_detail(exc, api_key)
         if exc.code in (401, 403):
             return {"ok": False, "kind": "auth", "message": t("settings.err_auth", lang, code=exc.code, detail=detail)}
         return {"ok": False, "kind": "http", "message": t("settings.err_http", lang, code=exc.code, detail=detail)}
