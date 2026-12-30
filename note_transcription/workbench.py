@@ -794,7 +794,7 @@ def page_html(project: Project, lang: str = i18n.DEFAULT) -> str:
         '<ol id="lines"></ol>'
         f'<p class="hint transcript-empty" id="transcript-empty" hidden>{_copy("project.no_transcript_match", lang)}</p>'
         "</details>"
-        f'</section><section class="note"><p id="note-error" class="note-error" role="alert" hidden></p>{tools}<div id="view">{note}</div></section></main>'
+        f'</section><section class="note"><p id="note-error" class="note-error" role="alert" hidden></p>{tools}<div id="note-project-title" class="note-project-title" role="heading" aria-level="1">{escape(summary["name"])}</div><div id="view">{note}</div></section></main>'
         f"{spend_dialog}"
         f'<dialog id="leave-dialog" aria-labelledby="leave-title"><h2 id="leave-title">{_copy("leave.title", lang)}</h2>'
         f'<p>{_copy("leave.message", lang)}</p><div class="dialog-actions">'

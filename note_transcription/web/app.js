@@ -703,6 +703,7 @@ async function refreshAfterJob() {
     return;
   }
   view.innerHTML = nextView.innerHTML;
+  decorateNoteView();
   savedViewHtml = view.innerHTML;
   const nextText = nextDoc.getElementById("editor");
   if (editor && nextText) {
@@ -1339,6 +1340,26 @@ function safeEditorDraft(html) {
 
 // 工单 #24：点正文原地编辑，手动保存不刷新页面，播放/阅读位置/选区不重置
 const saveStatus = document.getElementById("save-status");
+// 工单 #28：只给首段符合条件的概括加展示 class，标签用 CSS 伪元素生成，不写进 DOM 文本，也不动原稿。
+function isSummarySentence(text) {
+  const trimmed = (text || "").trim();
+  if (trimmed.length < 8 || trimmed.length > 300) return false;
+  const body = trimmed.replace(/[。！？.!?…]+["”」』）)]*$/u, "").replace(/["”」』）)]*$/u, "");
+  if (/[。！？!?…]/.test(body)) return false;
+  return !/\.(?:\s|$)/.test(body);
+}
+
+function decorateNoteView() {
+  if (!view) return;
+  view.querySelectorAll("p.note-summary").forEach((el) => el.classList.remove("note-summary"));
+  let node = view.firstElementChild;
+  if (node && node.tagName === "H1") node = node.nextElementSibling;
+  if (node && node.tagName === "P" && isSummarySentence(node.textContent)) {
+    node.classList.add("note-summary");
+  }
+}
+
+decorateNoteView();
 let editingNote = false;
 let savedViewHtml = view ? view.innerHTML : "";
 let savedMarkdown = editor ? editor.value : "";
@@ -1365,6 +1386,7 @@ function setEditing(on) {
     view.contentEditable = "false";
     view.removeAttribute("contenteditable");
     view.innerHTML = savedViewHtml;
+    decorateNoteView();
     view.scrollTop = scrollTop;
     if (editor) {
       editor.hidden = true;

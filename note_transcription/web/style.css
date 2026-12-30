@@ -1488,3 +1488,139 @@ body.settings-open .app-main > :not(#settings-view) {
   outline: 2px solid var(--link);
   outline-offset: 2px;
 }
+
+/* 工单 #28：demo 阅读层次（主标题 / 浅蓝摘要卡 / 分节 / 要点 / 醒目可回看的蓝色标记） */
+.note-project-title {
+  display: none;
+  flex: none;
+  margin: 2px 0 14px;
+  font-size: 24px;
+  font-weight: 700;
+  line-height: 1.28;
+  letter-spacing: -0.02em;
+  color: #162a46;
+}
+
+.note:not(:has(#view h1)) .note-project-title { display: block; }
+
+#view h1 {
+  margin: 2px 0 14px;
+  font-size: 24px;
+  font-weight: 700;
+  line-height: 1.28;
+  letter-spacing: -0.02em;
+  color: #162a46;
+}
+
+#view > h2 {
+  margin: 24px 0 10px;
+  font-size: 17px;
+  font-weight: 650;
+  line-height: 1.3;
+  color: #1e3a5f;
+}
+
+#view p {
+  line-height: 1.7;
+  color: #374151;
+}
+
+#view .points li { line-height: 1.65; }
+
+#view p.note-summary {
+  margin: 0 0 22px;
+  padding: 13px 16px;
+  border-left: 3px solid #3b76c4;
+  border-radius: 0 8px 8px 0;
+  background: #eaf2fd;
+  color: #1e3a5f;
+  font-size: 14px;
+  line-height: 1.65;
+}
+
+#view p.note-summary::before {
+  display: block;
+  margin-bottom: 5px;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  color: #3366a8;
+  pointer-events: none;
+  user-select: none;
+}
+
+html[lang="zh-CN"] #view p.note-summary::before { content: "内容摘要"; }
+html[lang="en"] #view p.note-summary::before { content: "Summary"; text-transform: uppercase; }
+
+#view a.stamp {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  margin: 0 2px;
+  padding: 1px 7px 1px 6px;
+  border: 1px solid #c9defa;
+  border-radius: 6px;
+  background: #e6f0fd;
+  color: #1d4ed8;
+  font-family: ui-monospace, "SFMono-Regular", Consolas, monospace;
+  font-variant-numeric: tabular-nums;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.5;
+  vertical-align: baseline;
+  text-decoration: none;
+}
+
+#view a.stamp::before {
+  content: "▶";
+  margin-right: 4px;
+  font-size: 8px;
+  line-height: 1;
+  pointer-events: none;
+  user-select: none;
+}
+
+#view a.stamp:hover {
+  background: #d5e6fc;
+  color: #123b7a;
+  text-decoration: none;
+}
+
+#view a.stamp:focus-visible {
+  outline: 2px solid var(--link);
+  outline-offset: 2px;
+  background: #d5e6fc;
+}
+
+#view a.stamp::after {
+  position: absolute;
+  top: calc(100% + 6px);
+  left: 50%;
+  z-index: 40;
+  transform: translateX(-50%);
+  padding: 4px 9px;
+  border-radius: 6px;
+  background: #162b49;
+  color: #fff;
+  font: 12px/1.4 system-ui, -apple-system, "Microsoft YaHei", sans-serif;
+  white-space: nowrap;
+  box-shadow: 0 3px 10px #0f234433;
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+  user-select: none;
+  transition: opacity 0.12s ease;
+}
+
+html[lang="zh-CN"] #view a.stamp::after { content: "▶ 点击播放"; }
+html[lang="en"] #view a.stamp::after { content: "▶ Play from here"; }
+
+#view a.stamp:hover::after,
+#view a.stamp:focus-visible::after {
+  opacity: 1;
+  visibility: visible;
+}
+
+#view[contenteditable="true"] p.note-summary {
+  cursor: text;
+}
