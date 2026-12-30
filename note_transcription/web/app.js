@@ -1810,3 +1810,114 @@ if (clip && id) {
     closeSettings();
   }, true);
 })();
+
+// 工单 #27：笔记生成服务（LLM）独立配置卡，支持 OpenAI 兼容与 Anthropic Messages。
+(() => {
+  const form = document.getElementById("llm-form");
+  if (!form) return;
+  const apiSel = document.getElementById("llm-api");
+  const baseInput = document.getElementById("llm-base-url");
+  const modelInput = document.getElementById("llm-model");
+  const keyInput = document.getElementById("llm-api-key");
+  const saveBtn = document.getElementById("llm-save");
+  const testBtn = document.getElementById("llm-test");
+  const statusEl = document.getElementById("llm-status");
+  const planEl = document.getElementById("llm-test-plan");
+  const overrideNote = document.getElementById("llm-override-note");
+  const configWarning = document.getElementById("llm-config-warning");
+  const defaults = JSON.parse(form.dataset.defaults || "{}");
+
+  const normBase = (value) => value.trim().replace(/\/+$/, "");
+
+  function updateLlmHints() {
+    const changed = apiSel.value !== form.dataset.effectiveApi || normBase(baseInput.value) !== normBase(form.dataset.effectiveBase);
+    keyInput.placeholder = t(changed ? "js.llm_ph_need_key" : "js.llm_ph_keep_key");
+    planEl.textContent = t("js.llm_test_plan", {
+      url: normBase(baseInput.value) + (apiSel.value === "anthropic" ? "/messages" : "/chat/completions"),
+      chars: form.dataset.testChars || "18",
+      model: modelInput.value.trim(),
+      maxTokens: form.dataset.maxTokens || "16",
+    });
+  }
+
+  function showLlmStatus(message, cls) {
+    statusEl.hidden = false;
+    statusEl.className = "settings-status" + (cls ? " " + cls : "");
+    statusEl.textContent = message;
+  }
+
+  function applyLlmInfo(info) {
+    form.dataset.effectiveApi = info.api || "";
+    form.dataset.effectiveBase = info.baseUrl || "";
+    document.getElementById("llm-eff-api").textContent = info.apiLabel || "";
+    document.getElementById("llm-eff-base").textContent = info.baseUrl || "";
+    document.getElementById("llm-eff-model").textContent = info.model || "";
+    document.getElementById("llm-eff-key").textContent = info.keyMask || "";
+    document.getElementById("llm-eff-api-src").textContent = info.apiSource || "";
+    document.getElementById("llm-eff-base-src").textContent = info.baseSource || "";
+    document.getElementById("llm-eff-model-src").textContent = info.modelSource || "";
+    document.getElementById("llm-eff-key-src").textContent = info.keySource || "";
+    overrideNote.hidden = !info.overridden;
+    configWarning.hidden = !info.warning;
+    configWarning.textContent = info.warning || "";
+    if (info.api) apiSel.value = info.api;
+    updateLlmHints();
+  }
+
+  async function postLlm(path) {
+    const reply = await fetch(path, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "X-NT-Settings": "1" },
+      body: JSON.stringify({ api: apiSel.value, baseUrl: baseInput.value, model: modelInput.value, apiKey: keyInput.value }),
+    });
+    return await reply.json();
+  }
+
+  apiSel.addEventListener("change", () => {
+    const d = defaults[apiSel.value];
+    if (d) {
+      baseInput.value = d.baseUrl;
+      modelInput.value = d.model;
+    }
+    updateLlmHints();
+  });
+  baseInput.addEventListener("input", updateLlmHints);
+  modelInput.addEventListener("input", updateLlmHints);
+  form.addEventListener("submit", (event) => event.preventDefault());
+
+  testBtn.addEventListener("click", async () => {
+    testBtn.disabled = true;
+    saveBtn.disabled = true;
+    showLlmStatus(t("js.settings_testing", { seconds: form.dataset.timeout || "15" }), "");
+    try {
+      const data = await postLlm("/api/settings/llm/test");
+      showLlmStatus(data.message || t("js.no_response"), data.ok ? "success" : "error");
+    } catch {
+      showLlmStatus(t("js.no_response"), "error");
+    } finally {
+      testBtn.disabled = false;
+      saveBtn.disabled = false;
+    }
+  });
+
+  saveBtn.addEventListener("click", async () => {
+    testBtn.disabled = true;
+    saveBtn.disabled = true;
+    showLlmStatus(t("js.settings_saving"), "");
+    try {
+      const data = await postLlm("/api/settings/llm");
+      if (data.ok) {
+        keyInput.value = "";
+        if (data.config) applyLlmInfo(data.config);
+        showLlmStatus(data.message, "success");
+      } else {
+        showLlmStatus(data.message || t("js.not_saved"), "error");
+      }
+    } catch {
+      showLlmStatus(t("js.no_response"), "error");
+    } finally {
+      testBtn.disabled = false;
+      saveBtn.disabled = false;
+    }
+  });
+})();

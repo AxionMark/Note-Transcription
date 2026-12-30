@@ -3,9 +3,12 @@
 from __future__ import annotations
 
 import json
+import socket
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
+from dataclasses import replace
 
 from .asr import RETRY_STATUS, error_detail
 from .config import LlmProvider
@@ -171,3 +174,67 @@ def chat(
                 raise LlmError(t("net.retry", lang, attempts=attempts, exc=exc)) from exc
             sleep(backoff * attempt)
     return _extract(payload, provider.api, lang)
+
+
+TEST_PROMPT = "Reply with OK only."
+TEST_MAX_TOKENS = 16
+
+
+def test_connection(provider: LlmProvider, api_key: str, timeout: float = 15.0, lang: str = DEFAULT) -> dict:
+    """按协议单次发送最小测试文本验证连通/模型/鉴权/超时，不使用项目原文、不保存配置。"""
+    base = (provider.base_url or "").strip().rstrip("/")
+    parsed = urllib.parse.urlparse(base) if base else None
+    if (
+        provider.api not in ("openai", "anthropic")
+        or not base.startswith(("http://", "https://"))
+        or not parsed
+        or not parsed.netloc
+        or not (provider.model or "").strip()
+    ):
+        return {"ok": False, "kind": "config", "message": t("llm_set.err_config", lang)}
+    if not api_key:
+        return {"ok": False, "kind": "config", "message": t("llm_set.err_key_required", lang)}
+
+    test_provider = replace(provider, base_url=base, max_tokens=TEST_MAX_TOKENS)
+    url = endpoint(test_provider)
+    body = build_request(test_provider, [{"role": "user", "content": TEST_PROMPT}], temperature=0.0)
+    request = urllib.request.Request(url, data=body, headers=_headers(test_provider, api_key), method="POST")
+    try:
+        with urllib.request.urlopen(request, timeout=timeout) as response:
+            raw = response.read()
+    except urllib.error.HTTPError as exc:
+        detail = error_detail(exc.read()).replace(api_key, "***")
+        if exc.code in (401, 403):
+            return {"ok": False, "kind": "auth", "message": t("llm_set.err_auth", lang, code=exc.code, detail=detail)}
+        if exc.code == 404 or (exc.code == 400 and "model" in detail.lower()):
+            return {
+                "ok": False,
+                "kind": "model",
+                "message": t("llm_set.err_model", lang, model=provider.model, detail=detail),
+            }
+        return {"ok": False, "kind": "http", "message": t("llm_set.err_http", lang, code=exc.code, detail=detail)}
+    except (urllib.error.URLError, TimeoutError, socket.timeout, OSError) as exc:
+        reason = getattr(exc, "reason", None)
+        detail = str(exc).replace(api_key, "***")
+        timed_out = (
+            isinstance(exc, (TimeoutError, socket.timeout))
+            or isinstance(reason, (TimeoutError, socket.timeout))
+            or "timed out" in detail.lower()
+        )
+        if timed_out:
+            return {"ok": False, "kind": "timeout", "message": t("llm_set.err_timeout", lang, seconds=int(timeout))}
+        return {"ok": False, "kind": "network", "message": t("llm_set.err_network", lang, detail=detail[:180])}
+
+    try:
+        payload = json.loads(raw.decode("utf-8"))
+        reply = _extract(payload, provider.api, lang)
+    except (ValueError, UnicodeDecodeError, LlmError):
+        return {"ok": False, "kind": "http", "message": t("llm_set.err_protocol", lang)}
+    clean = " ".join(reply.split())[:60]
+    return {
+        "ok": True,
+        "kind": "success",
+        "reply": clean,
+        "url": url,
+        "message": t("llm_set.test_ok", lang, api=provider.api, model=provider.model, result=clean),
+    }

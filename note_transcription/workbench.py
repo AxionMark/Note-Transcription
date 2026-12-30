@@ -19,7 +19,7 @@ from html import escape
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-from . import asr, config, i18n, jobs, pipeline, tools
+from . import asr, config, i18n, jobs, llm, pipeline, tools
 from .note import NOTE_FILE, format_clock
 from .storage import TRANSCRIPT_FILE, UPLOAD_SUBDIR, VIDEO_SUBDIR, Project, list_projects, project_id
 
@@ -39,6 +39,7 @@ ATTRS = {"zh": "zh-CN", "en": "en"}
 MAX_NOTE = 200_000
 BACKUP_FILE = "note.orig.md"
 ASR_TEST_TIMEOUT = 15.0
+LLM_TEST_TIMEOUT = 15.0
 
 
 def download_name(project: Project) -> str:
@@ -123,6 +124,10 @@ class WorkbenchHandler(BaseHTTPRequestHandler):
             return self._save_asr_settings()
         if parts == ["api", "settings", "asr", "test"]:
             return self._test_asr_settings()
+        if parts == ["api", "settings", "llm"]:
+            return self._save_llm_settings()
+        if parts == ["api", "settings", "llm", "test"]:
+            return self._test_llm_settings()
         if parts == ["upload"]:
             return self._upload()
         if parts == ["quit"]:
@@ -208,6 +213,62 @@ class WorkbenchHandler(BaseHTTPRequestHandler):
                 api_key = config.find_api_key(current_provider, self.root_dir, lang=self.lang)[0] or ""
         provider = config.asr_provider_for(base_url, model)
         self._json(asr.test_connection(provider, api_key, timeout=ASR_TEST_TIMEOUT, lang=self.lang))
+
+    def _save_llm_settings(self) -> None:
+        payload = self._settings_payload()
+        if payload is None:
+            return
+        api, base_url, model, api_key = (
+            payload.get("api"), payload.get("baseUrl"), payload.get("model"), payload.get("apiKey", "")
+        )
+        if not isinstance(api, str) or not isinstance(base_url, str) or not isinstance(model, str) or not isinstance(api_key, str):
+            return self._json({"ok": False, "kind": "config", "message": self._copy("llm_set.err_config")})
+        api, base_url, model, api_key = api.strip(), base_url.strip().rstrip("/"), model.strip(), api_key.strip()
+        parsed = urllib.parse.urlparse(base_url) if base_url else None
+        if (
+            api not in ("openai", "anthropic")
+            or not base_url.startswith(("http://", "https://"))
+            or not (parsed and parsed.netloc)
+            or not model
+            or any("\n" in v or "\r" in v for v in (base_url, model, api_key))
+        ):
+            return self._json({"ok": False, "kind": "config", "message": self._copy("llm_set.err_config")})
+        cur = config.llm_settings_info(self.root_dir, lang=self.lang)
+        if not api_key:
+            if api != cur["api"] or base_url != cur["baseUrl"].rstrip("/"):
+                return self._json(
+                    {"ok": False, "kind": "config", "message": self._copy("settings.llm_err_change_needs_key")}
+                )
+            api_key = None
+        try:
+            config.save_llm_env(self.root_dir, api, base_url, model, api_key)
+        except (OSError, ValueError) as exc:
+            return self._json(
+                {"ok": False, "kind": "io", "message": self._copy("settings.save_failed", detail=str(exc)[:200])}
+            )
+        self._json({"ok": True, "message": self._copy("settings.llm_saved_ok"), "config": config.llm_settings_info(self.root_dir, lang=self.lang)})
+
+    def _test_llm_settings(self) -> None:
+        payload = self._settings_payload()
+        if payload is None:
+            return
+        api, base_url, model, api_key = (
+            payload.get("api"), payload.get("baseUrl"), payload.get("model"), payload.get("apiKey", "")
+        )
+        if not isinstance(api, str) or not isinstance(base_url, str) or not isinstance(model, str) or not isinstance(api_key, str):
+            return self._json({"ok": False, "kind": "config", "message": self._copy("llm_set.err_config")})
+        base_url, model, api_key = base_url.strip().rstrip("/"), model.strip(), api_key.strip()
+        if not api_key:
+            cur = config.llm_settings_info(self.root_dir, lang=self.lang)
+            # 协议或地址任一变化都不自动代用本地已存凭据；只有完全未变才代用（含现有 ASR key 回退规则）。
+            if api == cur["api"] and base_url == cur["baseUrl"].rstrip("/"):
+                try:
+                    cur_provider = config.load_llm_provider(self.root_dir, lang=self.lang)
+                except ValueError:
+                    cur_provider = config.llm_provider_for(api, base_url, model)
+                api_key = config.find_api_key(cur_provider, self.root_dir, lang=self.lang)[0] or ""
+        provider = config.llm_provider_for(api, base_url, model, max_tokens=llm.TEST_MAX_TOKENS)
+        self._json(llm.test_connection(provider, api_key, timeout=LLM_TEST_TIMEOUT, lang=self.lang))
 
     def _upload(self) -> None:
         """视频按内容落在 uploads/<12位哈希>/<原文件名>，同一个文件重复传不会多占一份盘。"""
@@ -1086,7 +1147,68 @@ def settings_view_html(base_dir: Path, lang: str = i18n.DEFAULT) -> str:
         f'<p class="settings-warning">{_copy("settings.storage_note", lang)}</p>'
         '<p id="asr-status" class="settings-status" role="status" aria-live="polite" hidden></p>'
         f'<p class="hint">{_copy("settings.precedence_note", lang)}</p>'
-        "</form></section>"
+        "</form>" + _llm_settings_block(base_dir, lang) + "</section>"
+    )
+
+
+def _llm_settings_block(base_dir: Path, lang: str) -> str:
+    info = config.llm_settings_info(base_dir, lang=lang)
+    provider = config.llm_provider_for(info["api"], info["baseUrl"], info["model"])
+    test_url = llm.endpoint(provider)
+    kb_chars = len(llm.TEST_PROMPT)
+    defaults_json = escape(json.dumps(info["defaults"], ensure_ascii=False), quote=True)
+    sel_openai = ' selected' if info["api"] == "openai" else ""
+    sel_anth = ' selected' if info["api"] == "anthropic" else ""
+    override_hidden = "" if info["overridden"] else " hidden"
+    warn_hidden = "" if info["warning"] else " hidden"
+
+    def src_span(src_id: str, text: str) -> str:
+        return (
+            f'<small>{_copy("settings.source_prefix", lang)}'
+            f'<span class="src-val" id="{src_id}">{escape(text)}</span></small>'
+        )
+
+    return (
+        f'<h2 class="llm-section-head">{_copy("settings.llm_section", lang)}</h2>'
+        f'<p class="hint">{_copy("settings.llm_card_hint", lang)}</p>'
+        '<div class="settings-card">'
+        f'<h3>{_copy("settings.effective_title", lang)}</h3>'
+        '<dl class="settings-eff">'
+        f'<div><dt>{_copy("settings.llm_api_label", lang)}</dt><dd id="llm-eff-api">{escape(info["apiLabel"])}</dd>'
+        f'{src_span("llm-eff-api-src", info["apiSource"])}</div>'
+        f'<div><dt>{_copy("settings.base_label", lang)}</dt><dd id="llm-eff-base">{escape(info["baseUrl"])}</dd>'
+        f'{src_span("llm-eff-base-src", info["baseSource"])}</div>'
+        f'<div><dt>{_copy("settings.model_label", lang)}</dt><dd id="llm-eff-model">{escape(info["model"])}</dd>'
+        f'{src_span("llm-eff-model-src", info["modelSource"])}</div>'
+        f'<div><dt>{_copy("settings.key_label", lang)}</dt><dd id="llm-eff-key">{escape(info["keyMask"])}</dd>'
+        f'{src_span("llm-eff-key-src", info["keySource"])}</div>'
+        '</dl>'
+        f'<p id="llm-override-note" class="settings-warning"{override_hidden}>{_copy("settings.override_note", lang)}</p>'
+        f'<p id="llm-config-warning" class="settings-status error"{warn_hidden}>{escape(info["warning"])}</p>'
+        '</div>'
+        f'<form id="llm-form" class="settings-card" data-effective-api="{info["api"]}" '
+        f'data-effective-base="{escape(info["baseUrl"], quote=True)}" data-defaults="{defaults_json}" '
+        f'data-timeout="{int(LLM_TEST_TIMEOUT)}" data-test-chars="{kb_chars}" data-max-tokens="{llm.TEST_MAX_TOKENS}">'
+        f'<label for="llm-api">{_copy("settings.llm_api_label", lang)}</label>'
+        f'<select id="llm-api"><option value="openai"{sel_openai}>{_copy("settings.llm_api_openai", lang)}</option>'
+        f'<option value="anthropic"{sel_anth}>{_copy("settings.llm_api_anthropic", lang)}</option></select>'
+        '<div class="settings-fields">'
+        f'<label for="llm-base-url">{_copy("settings.base_label", lang)}</label>'
+        f'<input id="llm-base-url" type="url" value="{escape(info["baseUrl"], quote=True)}" autocomplete="off" spellcheck="false">'
+        f'<label for="llm-model">{_copy("settings.model_label", lang)}</label>'
+        f'<input id="llm-model" type="text" value="{escape(info["model"], quote=True)}" autocomplete="off" spellcheck="false">'
+        f'<label for="llm-api-key">{_copy("settings.key_label", lang)}</label>'
+        f'<input id="llm-api-key" type="password" value="" placeholder="{_copy("js.llm_ph_keep_key", lang)}" autocomplete="new-password" spellcheck="false">'
+        '</div>'
+        '<div class="settings-actions">'
+        f'<button type="button" id="llm-save" class="primary">{_copy("settings.llm_save_btn", lang)}</button>'
+        f'<button type="button" id="llm-test">{_copy("settings.test_btn", lang)}</button>'
+        '</div>'
+        f'<p id="llm-test-plan" class="settings-plan">{_copy("js.llm_test_plan", lang, url=escape(test_url, quote=True), chars=kb_chars, model=escape(info["model"], quote=True), maxTokens=llm.TEST_MAX_TOKENS)}</p>'
+        f'<p class="settings-warning">{_copy("settings.storage_note", lang)}</p>'
+        '<p id="llm-status" class="settings-status" role="status" aria-live="polite" hidden></p>'
+        f'<p class="hint">{_copy("settings.llm_fallback_note", lang)}</p>'
+        '</form>'
     )
 
 

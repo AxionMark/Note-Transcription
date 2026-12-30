@@ -302,6 +302,20 @@ def save_asr_env(base_dir: Path, base_url: str, model: str, api_key: str | None 
     values = {"NT_ASR_BASE_URL": base_url.strip().rstrip("/"), "NT_ASR_MODEL": model.strip()}
     if api_key:
         values["NT_ASR_API_KEY"] = api_key.strip()
+    return _write_env_updates(base_dir, values)
+
+
+def save_llm_env(base_dir: Path, api: str, base_url: str, model: str, api_key: str | None = None) -> Path:
+    """原子更新数据目录 .env 里的笔记生成配置，不动 NT_ASR_* 等其他键。"""
+    if api not in ("openai", "anthropic"):
+        raise ValueError("unsupported llm api")
+    values = {"NT_LLM_PROVIDER": api, "NT_LLM_BASE_URL": base_url.strip().rstrip("/"), "NT_LLM_MODEL": model.strip()}
+    if api_key:
+        values["NT_LLM_API_KEY"] = api_key.strip()
+    return _write_env_updates(base_dir, values)
+
+
+def _write_env_updates(base_dir: Path, values: dict[str, str]) -> Path:
     for value in values.values():
         if "\n" in value or "\r" in value:
             raise ValueError("env value must not contain newlines")
@@ -345,3 +359,89 @@ def save_asr_env(base_dir: Path, base_url: str, model: str, api_key: str | None 
             except OSError:
                 pass
     return path
+
+
+def llm_provider_for(api: str, base_url: str, model: str, max_tokens: int | None = None) -> LlmProvider:
+    """按 load_llm_provider 相同的规则构造候选配置（用于测试表单中尚未保存的值）。"""
+    template = ANTHROPIC_LLM_PROVIDER if api == "anthropic" else DEFAULT_LLM_PROVIDER
+    normalized = base_url.strip().rstrip("/")
+    if normalized != template.base_url:
+        if api == "anthropic":
+            provider = replace(
+                template, base_url=normalized, label=CUSTOM_LLM_PROVIDER.label, label_en=CUSTOM_LLM_PROVIDER.label_en
+            )
+        else:
+            provider = replace(CUSTOM_LLM_PROVIDER, base_url=normalized)
+    else:
+        provider = template
+    provider = replace(provider, model=model.strip())
+    if max_tokens is not None:
+        provider = replace(provider, max_tokens=max_tokens)
+    return provider
+
+
+def llm_settings_info(base_dir: Path, cwd: Path | None = None, lang: str = DEFAULT) -> dict:
+    """笔记生成配置快照：来源与脱敏密钥描述，不含完整密钥与绝对路径。"""
+    env_path = Path(base_dir) / ".env"
+    warning = ""
+    try:
+        provider = load_llm_provider(base_dir, cwd, lang)
+    except (ValueError, OSError) as exc:
+        provider = DEFAULT_LLM_PROVIDER
+        warning = str(exc)
+    try:
+        key_name = provider.key_names[0]
+        api_key = None
+        raw_key_source = ""
+        for name in provider.key_names:
+            val, src = setting(name, base_dir, cwd, lang)
+            if val:
+                api_key, key_name, raw_key_source = val, name, src
+                break
+        api_source = setting("NT_LLM_PROVIDER", base_dir, cwd, lang)[1]
+        _, base_source = setting("NT_LLM_BASE_URL", base_dir, cwd, lang)
+        _, model_source = setting("NT_LLM_MODEL", base_dir, cwd, lang)
+    except OSError as exc:
+        api_key, key_name, raw_key_source = None, provider.key_names[0], ""
+        api_source = base_source = model_source = ""
+        warning = warning or str(exc)
+
+    env_str = str(env_path)
+    cwd_env_str = str(Path(cwd or Path.cwd()) / ".env")
+    raw_sources = (api_source, base_source, model_source, raw_key_source)
+    overridden = any(src and not src.endswith(env_str) for src in raw_sources)
+    env_label = t("cfg.source.environ", lang)
+
+    def clean_source(raw: str, var_name: str, fallback: str) -> str:
+        if not raw:
+            return fallback
+        if raw == env_label:
+            return t("settings.source_env_var", lang, name=var_name)
+        if raw.endswith(cwd_env_str) and not raw.endswith(env_str):
+            return t("settings.source_cwd_env", lang)
+        return t("settings.source_data_env", lang)
+
+    builtin = t("settings.source_builtin", lang)
+    none_label = t("settings.source_none", lang)
+    is_anthropic = provider.api == "anthropic"
+    key_source_label = clean_source(raw_key_source, key_name, none_label)
+    if api_key and key_name != "NT_LLM_API_KEY":
+        key_source_label = f"{key_source_label} ({key_name})"
+    return {
+        "api": "anthropic" if is_anthropic else "openai",
+        "apiLabel": t("settings.llm_api_anthropic" if is_anthropic else "settings.llm_api_openai", lang),
+        "apiSource": clean_source(api_source, "NT_LLM_PROVIDER", builtin),
+        "baseUrl": provider.base_url,
+        "model": provider.model,
+        "hasKey": bool(api_key),
+        "keyMask": describe_key(api_key, lang) if api_key else none_label,
+        "keySource": key_source_label,
+        "baseSource": clean_source(base_source, "NT_LLM_BASE_URL", builtin),
+        "modelSource": clean_source(model_source, "NT_LLM_MODEL", builtin),
+        "overridden": overridden,
+        "warning": warning,
+        "defaults": {
+            "openai": {"baseUrl": DEFAULT_LLM_PROVIDER.base_url, "model": DEFAULT_LLM_PROVIDER.model},
+            "anthropic": {"baseUrl": ANTHROPIC_LLM_PROVIDER.base_url, "model": ANTHROPIC_LLM_PROVIDER.model},
+        },
+    }

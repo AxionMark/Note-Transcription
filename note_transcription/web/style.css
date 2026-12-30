@@ -1428,13 +1428,19 @@ body.settings-open .app-main > :not(#settings-view) {
 .settings-eff small { grid-column: 2; color: var(--muted); font-size: 12px; overflow-wrap: anywhere; }
 
 .settings-fields { display: grid; gap: 8px; margin-top: 10px; }
-.settings-fields label, #asr-form > label { font-size: 13px; color: var(--ink); }
-#asr-form > label { display: block; margin-bottom: 6px; }
+.settings-fields label, #asr-form > label, #llm-form > label { font-size: 13px; color: var(--ink); }
+#asr-form > label, #llm-form > label { display: block; margin-bottom: 6px; }
+
+.llm-section-head { margin-top: 34px; }
 
 #asr-preset,
 #asr-base-url,
 #asr-model,
-#asr-api-key {
+#asr-api-key,
+#llm-api,
+#llm-base-url,
+#llm-model,
+#llm-api-key {
   width: 100%;
   box-sizing: border-box;
   padding: 9px 10px;
