@@ -829,6 +829,13 @@ COPY: dict[str, tuple[str, str]] = {
         "协议或地址已变更：请填写对应密钥（不沿用旧密钥）",
         "Protocol or URL changed: enter the matching key (old key not reused)",
     ),
+    "note_tabs.label": ("笔记视图切换", "Note view switcher"),
+    "note_tabs.note": ("智能笔记", "Smart Notes"),
+    "note_tabs.outline": ("大纲", "Outline"),
+    "js.note_tabs_empty": (
+        "这篇笔记还没有标题章节，可直接阅读或编辑正文。",
+        "This note has no section headings yet. You can read or edit the body directly.",
+    ),
 }
 
 

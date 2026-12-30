@@ -713,8 +713,7 @@ async function refreshAfterJob() {
   }
   const nextRich = nextDoc.getElementById("editor-rich");
   if (richEditor && nextRich) richEditor.innerHTML = nextRich.innerHTML;
-  document.querySelector(".toc")?.remove();
-  outline();
+  if (noteOutlineOpen()) renderOutlineItems();
 }
 
 function show(snap) {
@@ -1263,7 +1262,6 @@ const formatBar = document.getElementById("format");
 const boldButton = document.getElementById("bold");
 const italicButton = document.getElementById("italic");
 
-if (view) outline();
 if (saveButton && editor) saveButton.addEventListener("click", save);
 if (copyButton) copyButton.addEventListener("click", copyNote);
 if (focusButton) {
@@ -1395,8 +1393,7 @@ function setEditing(on) {
     }
     if (richEditor) richEditor.hidden = true;
     draftBaseline = view.innerHTML;
-    document.querySelector(".toc")?.remove();
-    outline();
+    if (noteOutlineOpen()) renderOutlineItems();
   }
   saveButton.hidden = !enabled;
   tip.hidden = !enabled;
@@ -1602,20 +1599,97 @@ document.addEventListener("click", (event) => {
 });
 
 // 标题少于两个就不占地方
-function outline() {
-  const heads = view.querySelectorAll("h2, h3");
-  if (heads.length < 2) return;
-  const nav = document.createElement("nav");
-  nav.className = "toc";
-  heads.forEach((head, at) => {
-    head.id = `h${at + 1}`;
-    const link = document.createElement("a");
-    link.href = `#h${at + 1}`;
-    link.textContent = head.textContent;
-    nav.append(link);
+// 工单 #29：智能笔记 / 大纲双视图切换。目录只活在独立面板里，不常驻正文上方，也不给标题改 id。
+const noteSection = view ? view.closest(".note") : null;
+const tabNoteButton = document.getElementById("tab-note");
+const tabOutlineButton = document.getElementById("tab-outline");
+const outlinePanel = document.getElementById("outline-panel");
+
+function noteOutlineOpen() {
+  return Boolean(noteSection && noteSection.classList.contains("view-outline-mode"));
+}
+
+function outlineHeadings() {
+  if (!view) return [];
+  const sub = [...view.querySelectorAll("h2, h3")];
+  return sub.length ? sub : [...view.querySelectorAll("h1")];
+}
+
+function renderOutlineItems() {
+  if (!outlinePanel || !view) return;
+  outlinePanel.replaceChildren();
+  const headings = outlineHeadings();
+  if (!headings.length) {
+    const empty = document.createElement("p");
+    empty.className = "outline-empty";
+    empty.textContent = t("js.note_tabs_empty");
+    outlinePanel.append(empty);
+    return;
+  }
+  const list = document.createElement("div");
+  list.className = "outline-list";
+  list.setAttribute("role", "list");
+  headings.forEach((head, at) => {
+    const item = document.createElement("button");
+    item.type = "button";
+    item.className = "outline-item";
+    item.setAttribute("role", "listitem");
+    item.dataset.headingIndex = String(at);
+    item.dataset.level = head.tagName.slice(1);
+    item.textContent = head.textContent.trim();
+    item.addEventListener("click", () => {
+      // 按打开时记录的第 at 个标题序号定位（重名标题各归各），只滚 #view 内部容器
+      const current = outlineHeadings()[at];
+      if (!current) return;
+      setOutlineMode(false);
+      const delta = current.getBoundingClientRect().top - view.getBoundingClientRect().top;
+      view.scrollTop = view.scrollTop + delta - 8;
+      tabNoteButton?.focus({ preventScroll: true });
+    });
+    item.addEventListener("keydown", (event) => {
+      const buttons = [...outlinePanel.querySelectorAll(".outline-item")];
+      const pos = buttons.indexOf(item);
+      let next = -1;
+      if (event.key === "ArrowDown") next = (pos + 1) % buttons.length;
+      else if (event.key === "ArrowUp") next = (pos - 1 + buttons.length) % buttons.length;
+      else if (event.key === "Home") next = 0;
+      else if (event.key === "End") next = buttons.length - 1;
+      if (next >= 0) {
+        event.preventDefault();
+        buttons[next].focus({ preventScroll: true });
+      }
+    });
+    list.append(item);
   });
-  const tools = document.querySelector(".tools");
-  if (tools) tools.after(nav);
+  outlinePanel.append(list);
+}
+
+function setOutlineMode(show) {
+  if (!noteSection || !outlinePanel || !tabNoteButton || !tabOutlineButton) return;
+  noteSection.classList.toggle("view-outline-mode", Boolean(show));
+  outlinePanel.hidden = !show;
+  tabNoteButton.setAttribute("aria-selected", String(!show));
+  tabOutlineButton.setAttribute("aria-selected", String(Boolean(show)));
+  if (show) renderOutlineItems();
+}
+
+if (noteSection && tabNoteButton && tabOutlineButton && outlinePanel) {
+  tabNoteButton.addEventListener("click", () => setOutlineMode(false));
+  tabOutlineButton.addEventListener("click", () => setOutlineMode(true));
+  tabNoteButton.addEventListener("keydown", (event) => {
+    if (event.key === "ArrowRight") {
+      event.preventDefault();
+      setOutlineMode(true);
+      tabOutlineButton.focus({ preventScroll: true });
+    }
+  });
+  tabOutlineButton.addEventListener("keydown", (event) => {
+    if (event.key === "ArrowLeft") {
+      event.preventDefault();
+      setOutlineMode(false);
+      tabNoteButton.focus({ preventScroll: true });
+    }
+  });
 }
 
 let focusSavedViewScroll = 0;
