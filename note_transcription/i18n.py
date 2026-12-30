@@ -837,6 +837,8 @@ COPY: dict[str, tuple[str, str]] = {
         "This note has no section headings yet. You can read or edit the body directly.",
     ),
     "tools.retry_save": ("重试保存", "Retry save"),
+    "tools.clear_format": ("清除格式", "Clear format"),
+    "tools.format_toolbar": ("选中文字格式工具", "Selection formatting toolbar"),
     "js.autosave_unsaved": ("未保存", "Unsaved"),
     "js.autosave_saving": ("保存中…", "Saving..."),
     "js.autosave_failed": ("保存失败", "Save failed"),

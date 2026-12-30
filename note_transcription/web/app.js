@@ -1436,7 +1436,8 @@ function setEditing(on) {
   }
   saveButton.hidden = !enabled;
   tip.hidden = !enabled;
-  if (formatBar) formatBar.hidden = !enabled;
+  if (!enabled) hideFormatBar();
+  else updateFormatBar();
   if (!enabled && saveStatus) saveStatus.hidden = true;
   if (!enabled && saveRetryButton) saveRetryButton.hidden = true;
   editButton.textContent = t(enabled ? "js.edit_close" : "js.edit_open");
@@ -1483,25 +1484,93 @@ window.addEventListener("beforeunload", (event) => {
   }
 });
 
-if (boldButton) boldButton.addEventListener("click", () => formatSelection("bold"));
-if (italicButton) italicButton.addEventListener("click", () => formatSelection("italic"));
+// 工单 #31：仅在可编辑正文里有非空文字选区时显示浮动工具，选区经 mousedown preventDefault 保留。
+const clearFormatButton = document.getElementById("clear-format");
+let savedFormatRange = null;
+let isComposingNote = false;
 
-function formatSelection(command) {
-  const surface = editingNote ? view : (richEditor && !richEditor.hidden ? richEditor : null);
-  if (surface) {
-    document.execCommand(command);
-    return;
-  }
-  wrapSelection(command === "bold" ? "**" : "*");
+function insideNode(container, node) {
+  return Boolean(node && (node === container || container.contains(node)));
 }
 
-function wrapSelection(mark) {
-  if (!editor) return;
-  const start = editor.selectionStart;
-  const end = editor.selectionEnd;
-  const selected = editor.value.slice(start, end);
-  editor.setRangeText(`${mark}${selected || "文本"}${mark}`, start, end, "select");
-  editor.focus();
+function validNoteSelection() {
+  if (!editingNote || !view || view.getAttribute("contenteditable") !== "true") return null;
+  const sec = view.closest(".note");
+  if (sec && sec.classList.contains("view-outline-mode")) return null;
+  const sel = window.getSelection();
+  if (!sel || !sel.rangeCount || sel.isCollapsed) return null;
+  const range = sel.getRangeAt(0);
+  if (!insideNode(view, range.commonAncestorContainer) || !insideNode(view, sel.anchorNode) || !insideNode(view, sel.focusNode)) return null;
+  for (const node of [range.commonAncestorContainer, sel.anchorNode, sel.focusNode]) {
+    const el = node.nodeType === Node.TEXT_NODE ? node.parentElement : node;
+    if (el && el.closest("a.stamp")) return null;
+  }
+  if (!range.toString().trim()) return null;
+  const rect = range.getBoundingClientRect();
+  if (!rect.width && !rect.height) return null;
+  return range;
+}
+
+function hideFormatBar() {
+  if (formatBar) formatBar.hidden = true;
+}
+
+function positionFormatBar(rect) {
+  formatBar.hidden = false;
+  const bw = formatBar.offsetWidth || 210;
+  const bh = formatBar.offsetHeight || 38;
+  const center = rect.left + rect.width / 2;
+  const maxLeft = Math.max(8, window.innerWidth - bw - 8);
+  const left = Math.min(Math.max(8, center - bw / 2), maxLeft);
+  let top = rect.top - bh - 8;
+  if (top < 8) top = rect.bottom + 8; // 首行/贴近顶部时放到选区下方
+  top = Math.min(Math.max(8, top), Math.max(8, window.innerHeight - bh - 8));
+  formatBar.style.left = `${Math.round(left)}px`;
+  formatBar.style.top = `${Math.round(top)}px`;
+}
+
+function updateFormatBar() {
+  if (!formatBar) return;
+  if (isComposingNote) { hideFormatBar(); return; }
+  const range = validNoteSelection();
+  if (!range) {
+    savedFormatRange = null;
+    hideFormatBar();
+    return;
+  }
+  savedFormatRange = range.cloneRange();
+  positionFormatBar(range.getBoundingClientRect());
+}
+
+function applyNoteFormat(command) {
+  if (!editingNote || !view || view.getAttribute("contenteditable") !== "true") return;
+  const current = validNoteSelection();
+  const range = current || (savedFormatRange && savedFormatRange.startContainer.isConnected ? savedFormatRange : null);
+  if (!range) return;
+  const sel = window.getSelection();
+  sel.removeAllRanges();
+  sel.addRange(range);
+  document.execCommand(command, false, null);
+  savedFormatRange = sel.rangeCount ? sel.getRangeAt(0).cloneRange() : range;
+  updateFormatBar();
+}
+
+if (formatBar) {
+  formatBar.addEventListener("mousedown", (event) => event.preventDefault());
+  if (boldButton) boldButton.addEventListener("click", () => applyNoteFormat("bold"));
+  if (italicButton) italicButton.addEventListener("click", () => applyNoteFormat("italic"));
+  if (clearFormatButton) clearFormatButton.addEventListener("click", () => applyNoteFormat("removeFormat"));
+  document.addEventListener("selectionchange", updateFormatBar);
+  window.addEventListener("scroll", hideFormatBar, { passive: true });
+  document.addEventListener("mousedown", (event) => {
+    if (!formatBar.hidden && !event.target.closest("#format") && !event.target.closest("#view")) hideFormatBar();
+  });
+  document.addEventListener("keydown", (event) => {
+    if (event.key === "Escape" && !formatBar.hidden) hideFormatBar();
+  });
+  view.addEventListener("scroll", hideFormatBar, { passive: true });
+  view.addEventListener("compositionstart", () => { isComposingNote = true; hideFormatBar(); });
+  view.addEventListener("compositionend", () => { isComposingNote = false; updateFormatBar(); });
 }
 
 function currentEditorMarkdown() {
@@ -1623,6 +1692,13 @@ async function save() {
   }
 }
 
+function wrapMarkedLines(inner, mark) {
+  return inner
+    .split("\n")
+    .map((part) => (part.trim() ? `${mark}${part.trim()}${mark}` : ""))
+    .join("\n");
+}
+
 function htmlToMarkdown(root) {
   function walkInline(node) {
     if (node.nodeType === Node.TEXT_NODE) return node.nodeValue.replace(/\n+/g, " ");
@@ -1633,8 +1709,9 @@ function htmlToMarkdown(root) {
       return `[${node.textContent.trim()}](${node.getAttribute("href")})`;
     }
     const inner = Array.from(node.childNodes).map(walkInline).join("");
-    if (tag === "strong" || tag === "b") return inner.trim() ? `**${inner.trim()}**` : "";
-    if (tag === "em" || tag === "i") return inner.trim() ? `*${inner.trim()}*` : "";
+    // 服务端按行解析 Markdown：跨行（<br>）粗斜体拆成每行一对标记，重开才不会丢格式或露出裸 **
+    if (tag === "strong" || tag === "b") return wrapMarkedLines(inner, "**");
+    if (tag === "em" || tag === "i") return wrapMarkedLines(inner, "*");
     if (tag === "div" || tag === "p") return `${inner}\n`;
     return inner;
   }
@@ -1799,6 +1876,7 @@ function setOutlineMode(show) {
   if (!noteSection || !outlinePanel || !tabNoteButton || !tabOutlineButton) return;
   noteSection.classList.toggle("view-outline-mode", Boolean(show));
   outlinePanel.hidden = !show;
+  if (show) hideFormatBar();
   tabNoteButton.setAttribute("aria-selected", String(!show));
   tabOutlineButton.setAttribute("aria-selected", String(Boolean(show)));
   if (show) renderOutlineItems();

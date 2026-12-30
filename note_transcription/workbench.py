@@ -778,7 +778,9 @@ def page_html(project: Project, lang: str = i18n.DEFAULT) -> str:
             f'<a class="tools-export" href="/export/{summary["id"]}" data-filename="{export_name}">{_copy("tools.export", lang)}</a>'
             f'<button id="focus" aria-pressed="false">{_copy("tools.focus", lang)}</button>'
             "</div>"
-            f'<div id="format" hidden><button id="bold" type="button">{_copy("tools.bold", lang)}</button><button id="italic" type="button">{_copy("tools.italic", lang)}</button></div>'
+            f'<div id="format" class="format-float" role="toolbar" aria-label="{_copy("tools.format_toolbar", lang)}" hidden>'
+            f'<button id="bold" type="button">{_copy("tools.bold", lang)}</button><button id="italic" type="button">{_copy("tools.italic", lang)}</button>'
+            f'<button id="clear-format" type="button">{_copy("tools.clear_format", lang)}</button></div>'
             f'<textarea id="editor" hidden spellcheck="false">{escape(summary["note_source"])}</textarea>'
             f'<div id="editor-rich" class="rich-editor" contenteditable="true" hidden>{summary["note_html"]}</div>'
             f'<p class="tip" hidden id="tip">{_copy("tools.edit_tip", lang, backup=BACKUP_FILE)}</p>'
