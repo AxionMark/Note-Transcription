@@ -16,7 +16,7 @@ from .config import (
     provider_label,
 )
 from .i18n import DEFAULT, t
-from .note import NOTE_FILE, NoteError, generate as generate_note, load_units
+from .note import NOTE_FILE, NoteError, format_clock, generate as generate_note, load_units
 from .probe import ProbeError, probe
 from .storage import TRANSCRIPT_FILE, Project, build_record, now_stamp, open_project
 from .transcode import TranscodeError, artifacts_exist, prepare
@@ -130,14 +130,7 @@ def run(
 
 
 def format_duration(seconds: float | None, lang: str = DEFAULT) -> str:
-    if seconds is None:
-        return t("pl.unknown", lang)
-    total = int(round(seconds))
-    hours, remainder = divmod(total, 3600)
-    minutes, secs = divmod(remainder, 60)
-    if hours:
-        return f"{hours}:{minutes:02d}:{secs:02d}"
-    return f"{minutes:02d}:{secs:02d}"
+    return t("pl.unknown", lang) if seconds is None else format_clock(seconds)
 
 
 def _resolve_video(raw: str | Path, lang: str = DEFAULT) -> Path:
