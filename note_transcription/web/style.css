@@ -902,32 +902,91 @@ details.run[open] > summary::before {
   overflow: auto;
 }
 
-video {
+.video-box {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  background: #000;
+  border-radius: 8px;
+  overflow: hidden;
+}
+
+.video-box video {
+  display: block;
   width: 100%;
   max-height: 62vh;
   background: #000;
-  border-radius: 8px;
+  cursor: pointer;
 }
 
-#speed {
-  margin-top: 8px;
+.video-box:fullscreen {
+  width: 100vw;
+  height: 100vh;
+  border-radius: 0;
+}
+
+.video-box:fullscreen video {
+  flex: 1;
+  min-height: 0;
+  max-height: none;
+  object-fit: contain;
+}
+
+.player-bar {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  padding: 8px 12px;
+  background: #fff;
+  border-top: 1px solid var(--line);
+  flex: none;
+}
+
+#progress {
+  width: 100%;
+  margin: 0;
+  accent-color: var(--accent);
+  cursor: pointer;
+}
+
+.player-bar-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 8px;
+}
+
+.player-bar button {
   border: 1px solid var(--line);
   border-radius: 6px;
-  padding: 5px 10px;
+  padding: 4px 9px;
   background: #fff;
   color: inherit;
   font: inherit;
   font-size: 13px;
   cursor: pointer;
+  white-space: nowrap;
 }
 
-#speed:hover {
+.player-bar button:hover {
   border-color: var(--link);
   color: var(--link);
 }
 
-#mute,
-#fullscreen,
+#time {
+  font: 12px/1.6 ui-monospace, Consolas, monospace;
+  color: var(--muted);
+  white-space: nowrap;
+  min-width: 84px;
+  text-align: center;
+}
+
+#progress:focus-visible,
+.player-bar button:focus-visible {
+  outline: 2px solid var(--link);
+  outline-offset: 2px;
+}
+
 #format button {
   margin: 8px 6px 0 0;
   border: 1px solid var(--line);
@@ -940,8 +999,6 @@ video {
   cursor: pointer;
 }
 
-#mute:hover,
-#fullscreen:hover,
 #format button:hover {
   border-color: var(--link);
   color: var(--link);

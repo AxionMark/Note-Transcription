@@ -240,6 +240,7 @@ class SearchTest(WorkbenchTest):
         self.assertIn("片段起点", payload["precision"])
 
     def test_page_offers_the_search_box_and_says_the_precision(self):
+        self.materialize(transcript=SEGMENTS, playback=b"test-playback")
         page = self.text(f"/p/{PROJECT}")
         self.assertIn('id="query"', page)
         self.assertIn('id="follow"', page)
@@ -248,6 +249,26 @@ class SearchTest(WorkbenchTest):
             self.assertIn(handle, page)
         self.assertIn('id="hits"', page)
         self.assertIn("跳转对齐到片段起点", page)
+
+    def test_single_player_bar_without_native_controls_and_hidden_when_playback_missing(self):
+        self.materialize(transcript=SEGMENTS)
+        missing = self.text(f"/p/{PROJECT}")
+        for handle in ('id="speed"', 'id="mute"', 'id="fullscreen"', 'id="play"', 'id="progress"', 'id="player-bar"'):
+            self.assertNotIn(handle, missing)
+        self.assertIn('id="query"', missing)
+        self.assertIn('id="follow"', missing)
+
+        self.materialize(transcript=SEGMENTS, playback=b"test-playback")
+        page = self.text(f"/p/{PROJECT}")
+        video_tag = '<video id="clip"' + page.split('<video id="clip"', 1)[1].split('>', 1)[0]
+        self.assertNotIn("controls", video_tag)
+        self.assertEqual(page.count('id="player-bar"'), 1)
+        for handle in ('id="progress"', 'id="play"', 'id="time"', 'id="speed"', 'id="mute"', 'id="fullscreen"'):
+            self.assertIn(handle, page)
+
+        en = self.get(f"/p/{PROJECT}", headers={"Cookie": "nt-lang=en"})[2].decode("utf-8")
+        for label in ("Play", "Mute", "Fullscreen", "Playback speed", "Video progress", "Player controls"):
+            self.assertIn(label, en)
 
     def test_transcript_panel_starts_collapsed(self):
         self.assertIn('<details id="source">', self.text(f"/p/{PROJECT}"))

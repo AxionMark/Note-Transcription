@@ -19,9 +19,15 @@ const query = document.getElementById("query");
 const hits = document.getElementById("hits");
 const historyQuery = document.getElementById("history-query");
 const followButton = document.getElementById("follow");
+const videoBox = document.getElementById("video-box");
+const playerBar = document.getElementById("player-bar");
+const progressBar = document.getElementById("progress");
+const timeDisplay = document.getElementById("time");
+const playButton = document.getElementById("play");
 const speedButton = document.getElementById("speed");
 const muteButton = document.getElementById("mute");
 const fullscreenButton = document.getElementById("fullscreen");
+let scrubbing = false;
 let following = true;
 let speed = 1;
 let units = []; // 原文面板成行的单位：有句级时间就用句子，否则退回片段
@@ -70,6 +76,31 @@ if (followButton) followButton.addEventListener("click", toggleFollow);
 if (speedButton) speedButton.addEventListener("click", toggleSpeed);
 if (muteButton) muteButton.addEventListener("click", toggleMute);
 if (fullscreenButton) fullscreenButton.addEventListener("click", toggleFullscreen);
+if (playButton) playButton.addEventListener("click", togglePlay);
+if (clip && playerBar) {
+  clip.addEventListener("click", togglePlay);
+  for (const eventName of ["timeupdate", "loadedmetadata", "durationchange", "play", "pause", "ended", "seeked", "volumechange"]) {
+    clip.addEventListener(eventName, syncPlayerBar);
+  }
+  clip.addEventListener("ratechange", () => {
+    speed = clip.playbackRate;
+    if (speedButton) speedButton.textContent = `${speed}×`;
+    syncPlayerBar();
+  });
+  document.addEventListener("fullscreenchange", syncPlayerBar);
+  if (progressBar) {
+    progressBar.addEventListener("pointerdown", () => { scrubbing = true; });
+    progressBar.addEventListener("mousedown", () => { scrubbing = true; });
+    window.addEventListener("pointerup", () => { if (scrubbing) { scrubbing = false; syncPlayerBar(); } });
+    window.addEventListener("mouseup", () => { if (scrubbing) { scrubbing = false; syncPlayerBar(); } });
+    progressBar.addEventListener("input", () => {
+      if (!clip) return;
+      clip.currentTime = Number(progressBar.value);
+      syncPlayerBar();
+    });
+  }
+  syncPlayerBar();
+}
 const noteView = document.getElementById("view");
 if (noteView) {
   noteView.addEventListener("click", (event) => {
@@ -178,9 +209,82 @@ function seek(unit) {
   if (!unit || !clip) return;
   if (document.body.classList.contains("focus")) setFocus(false);
   clip.currentTime = unit.start;
+  syncPlayerBar();
   const playing = clip.play();
   if (playing && playing.catch) playing.catch(() => {});
   follow(unit.start);
+}
+
+function currentDuration() {
+  if (clip && Number.isFinite(clip.duration) && clip.duration > 0) return clip.duration;
+  const fromBar = progressBar ? Number(progressBar.max) : 0;
+  return Number.isFinite(fromBar) && fromBar > 0 ? fromBar : 0;
+}
+
+function syncPlayerBar() {
+  if (!clip || !playerBar) return;
+  const dur = currentDuration();
+  if (progressBar) {
+    if (dur > 0 && Math.abs(Number(progressBar.max) - dur) > 0.01) progressBar.max = dur;
+    if (!scrubbing) progressBar.value = clip.currentTime;
+    progressBar.setAttribute("aria-valuetext", `${clock(clip.currentTime)} / ${clock(dur)}`);
+  }
+  if (timeDisplay) timeDisplay.textContent = `${clock(clip.currentTime)} / ${clock(dur)}`;
+  if (playButton) {
+    const label = clip.paused ? playerBar.dataset.play : playerBar.dataset.pause;
+    playButton.textContent = label;
+    playButton.setAttribute("aria-label", label);
+  }
+  if (muteButton) {
+    const label = clip.muted ? playerBar.dataset.unmute : playerBar.dataset.mute;
+    muteButton.textContent = label;
+    muteButton.setAttribute("aria-label", label);
+    muteButton.setAttribute("aria-pressed", String(clip.muted));
+  }
+  if (fullscreenButton) {
+    const label = document.fullscreenElement ? playerBar.dataset.exitFullscreen : playerBar.dataset.fullscreen;
+    fullscreenButton.textContent = label;
+    fullscreenButton.setAttribute("aria-label", label);
+    fullscreenButton.setAttribute("aria-pressed", String(Boolean(document.fullscreenElement)));
+  }
+}
+
+function togglePlay() {
+  if (!clip) return;
+  if (clip.paused) {
+    const playing = clip.play();
+    if (playing && playing.catch) playing.catch(() => {});
+  } else {
+    clip.pause();
+  }
+}
+
+function toggleSpeed() {
+  if (!clip) return;
+  const speeds = [1, 1.25, 1.5, 2, 0.75];
+  const current = speeds.includes(clip.playbackRate) ? clip.playbackRate : 1;
+  speed = speeds[(speeds.indexOf(current) + 1) % speeds.length];
+  clip.playbackRate = speed;
+  if (speedButton) speedButton.textContent = `${speed}×`;
+}
+
+function toggleMute() {
+  if (!clip) return;
+  clip.muted = !clip.muted;
+}
+
+function toggleFullscreen() {
+  if (!clip) return;
+  if (document.fullscreenElement) {
+    const leaving = document.exitFullscreen();
+    if (leaving && leaving.catch) leaving.catch(() => {});
+    return;
+  }
+  const target = videoBox || clip;
+  if (target.requestFullscreen) {
+    const entering = target.requestFullscreen();
+    if (entering && entering.catch) entering.catch(() => {});
+  }
 }
 
 // 播放时高亮并定位正在说的那一句（没有句级数据时是那一段）
@@ -204,25 +308,6 @@ function toggleFollow() {
   followButton.setAttribute("aria-pressed", String(following));
   followButton.textContent = t(following ? "js.follow_on" : "js.follow_off");
   if (following && clip) follow(clip.currentTime);
-}
-
-function toggleSpeed() {
-  const speeds = [1, 1.25, 1.5, 2, 0.75];
-  speed = speeds[(speeds.indexOf(speed) + 1) % speeds.length];
-  if (clip) clip.playbackRate = speed;
-  speedButton.textContent = `${speed}×`;
-}
-
-function toggleMute() {
-  if (!clip) return;
-  clip.muted = !clip.muted;
-  muteButton.textContent = clip.muted ? "🔇" : t("tools.mute");
-}
-
-function toggleFullscreen() {
-  if (!clip) return;
-  if (document.fullscreenElement) document.exitFullscreen();
-  else if (clip.requestFullscreen) clip.requestFullscreen();
 }
 
 // 从页面触发真实流水线：引导状态按本地产物计算，云步骤先预估确认，再轮询进度（工单 #16 / #20）

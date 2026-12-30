@@ -609,12 +609,29 @@ def page_html(project: Project, lang: str = i18n.DEFAULT) -> str:
         f'<output id="job" class="{escape(last_status)}"{job_attrs}{"" if last else " hidden"}>{job_body}</output></div>'
         "</details>"
     )
-    video = (
-        '<video id="clip" controls playsinline preload="metadata" '
-        f'src="/media/{summary["id"]}/playback.mp4"></video>'
-        if summary["has_playback"]
-        else f'<p class="empty">{_copy("project.empty_playback", lang)}</p>'
-    )
+    if summary["has_playback"]:
+        secs = summary["seconds"]
+        max_time = f"{float(secs):.1f}" if isinstance(secs, (int, float)) else "0"
+        total_label = clock_text(secs, lang) if isinstance(secs, (int, float)) else "00:00"
+        video = (
+            '<div class="video-box" id="video-box">'
+            '<video id="clip" playsinline preload="metadata" '
+            f'src="/media/{summary["id"]}/playback.mp4"></video>'
+            f'<div class="player-bar" id="player-bar" role="group" aria-label="{_copy("tools.player_controls", lang)}"'
+            f' data-play="{_copy("tools.play", lang)}" data-pause="{_copy("tools.pause", lang)}"'
+            f' data-mute="{_copy("tools.mute", lang)}" data-unmute="{_copy("tools.unmute", lang)}"'
+            f' data-fullscreen="{_copy("tools.fullscreen", lang)}" data-exit-fullscreen="{_copy("tools.exit_fullscreen", lang)}">'
+            f'<input type="range" id="progress" min="0" max="{max_time}" step="0.1" value="0" aria-label="{_copy("tools.seek", lang)}">'
+            '<div class="player-bar-row">'
+            f'<button id="play" type="button" aria-label="{_copy("tools.play", lang)}">{_copy("tools.play", lang)}</button>'
+            f'<span id="time">00:00 / {total_label}</span>'
+            f'<button id="speed" type="button" title="{_copy("tools.speed", lang)}" aria-label="{_copy("tools.speed", lang)}">1×</button>'
+            f'<button id="mute" type="button" aria-label="{_copy("tools.mute", lang)}" aria-pressed="false">{_copy("tools.mute", lang)}</button>'
+            f'<button id="fullscreen" type="button" aria-label="{_copy("tools.fullscreen", lang)}" aria-pressed="false">{_copy("tools.fullscreen", lang)}</button>'
+            '</div></div></div>'
+        )
+    else:
+        video = f'<p class="empty">{_copy("project.empty_playback", lang)}</p>'
     if summary["note_source"]:
         tools = (
             '<div class="tools">'
@@ -643,9 +660,6 @@ def page_html(project: Project, lang: str = i18n.DEFAULT) -> str:
     return _shell(
         f'{summary["name"]} · {i18n.BRAND}',
         f'{head}<main class="split"><section class="player">{video}'
-        f'<button id="speed" type="button" title="{_copy("tools.speed", lang)}">1×</button>'
-        f'<button id="mute" type="button">{_copy("tools.mute", lang)}</button>'
-        f'<button id="fullscreen" type="button">{_copy("tools.fullscreen", lang)}</button>'
         f'<details id="source"><summary>{_copy("project.source", lang)}</summary>'
         f'<div class="find"><input id="query" type="search" placeholder="{_copy("project.find", lang)}" autocomplete="off">'
         f'<span id="hits"></span><button id="follow" type="button" aria-pressed="true">{_copy("tools.follow", lang)}</button></div>'
