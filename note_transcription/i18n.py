@@ -634,6 +634,8 @@ COPY: dict[str, tuple[str, str]] = {
     ),
     "js.copy_done": ("已复制 Markdown", "Markdown copied"),
     "js.copy_failed": ("复制失败，请使用下载 Markdown", "Copy failed. Use Download Markdown instead."),
+    "js.export_done": ("已导出 Markdown", "Markdown exported"),
+    "js.export_draft_done": ("已导出草稿（未保存）", "Draft exported (unsaved)"),
     "js.follow_on": ("关闭跟随", "Stop following"),
     "js.follow_off": ("跟随播放", "Follow playback"),
     "js.sidebar_expand": ("展开侧栏", "Expand sidebar"),

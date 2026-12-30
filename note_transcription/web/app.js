@@ -1510,30 +1510,74 @@ function htmlToMarkdown(root) {
   return blocks.join("\n\n").trim() + "\n";
 }
 
-async function copyNote() {
-  const text = editor ? editor.value : "";
-  try {
-    if (navigator.clipboard && window.isSecureContext) {
+function currentNoteMarkdown() {
+  if (editingNote && view) return hasUnsavedChanges() ? htmlToMarkdown(view) : editor.value;
+  if (richEditor && !richEditor.hidden) return htmlToMarkdown(richEditor);
+  return editor ? editor.value : "";
+}
+
+async function writeClipboard(text) {
+  if (navigator.clipboard && window.isSecureContext) {
+    try {
       await navigator.clipboard.writeText(text);
-    } else {
-      const field = document.createElement("textarea");
-      field.value = text;
-      field.setAttribute("readonly", "");
-      field.style.position = "fixed";
-      field.style.opacity = "0";
-      document.body.append(field);
-      field.select();
-      if (!document.execCommand("copy")) throw new Error("copy failed");
-      field.remove();
+      return;
+    } catch {
+      // 权限被拒时继续尝试隐藏 textarea 兜底
     }
-    const label = copyButton.textContent;
+  }
+  const field = document.createElement("textarea");
+  field.value = text;
+  field.setAttribute("readonly", "");
+  field.style.position = "fixed";
+  field.style.opacity = "0";
+  document.body.append(field);
+  try {
+    field.select();
+    if (!document.execCommand("copy")) throw new Error("copy failed");
+  } finally {
+    field.remove();
+  }
+}
+
+async function copyNote() {
+  const text = currentNoteMarkdown();
+  const label = copyButton.textContent;
+  try {
+    await writeClipboard(text);
     copyButton.textContent = t("js.copy_done");
     setTimeout(() => { copyButton.textContent = label; }, 1500);
   } catch (error) {
     copyButton.textContent = t("js.copy_failed");
-    setTimeout(() => { copyButton.textContent = t("tools.copy"); }, 2500);
+    showNoteError(t("js.copy_failed"));
+    setTimeout(() => { copyButton.textContent = label; }, 2500);
   }
 }
+
+function downloadNote(link) {
+  try {
+    const text = currentNoteMarkdown();
+    const url = URL.createObjectURL(new Blob([text], { type: "text/markdown;charset=utf-8" }));
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = link.dataset.filename || "note.md";
+    document.body.append(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    const label = link.textContent;
+    link.textContent = t(hasUnsavedChanges() ? "js.export_draft_done" : "js.export_done");
+    setTimeout(() => { link.textContent = label; }, 1800);
+  } catch (error) {
+    window.location.href = link.getAttribute("href");
+  }
+}
+
+document.addEventListener("click", (event) => {
+  const link = event.target.closest && event.target.closest("a.header-export, a.tools-export");
+  if (!link || event.defaultPrevented || event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+  event.preventDefault();
+  downloadNote(link);
+});
 
 // 标题少于两个就不占地方
 function outline() {

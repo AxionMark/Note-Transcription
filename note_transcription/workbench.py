@@ -565,8 +565,9 @@ def _desk_banner(lang: str) -> str:
 def page_html(project: Project, lang: str = i18n.DEFAULT) -> str:
     summary = summarize(project, lang)
     precision = api_payload(project, lang)["precision"]
+    export_name = escape(download_name(project), quote=True)
     header_export = (
-        f'<a class="header-export" href="/export/{summary["id"]}">{_copy("tools.export", lang)}</a>'
+        f'<a class="header-export" href="/export/{summary["id"]}" data-filename="{export_name}">{_copy("tools.export", lang)}</a>'
         if summary["note_source"] else ""
     )
     note = ""
@@ -639,7 +640,7 @@ def page_html(project: Project, lang: str = i18n.DEFAULT) -> str:
             f'<button id="save" hidden>{_copy("tools.save", lang)}</button>'
             f'<output id="save-status" class="save-status" role="status" aria-live="polite" hidden></output>'
             f'<button id="copy">{_copy("tools.copy", lang)}</button>'
-            f'<a href="/export/{summary["id"]}">{_copy("tools.export", lang)}</a>'
+            f'<a class="tools-export" href="/export/{summary["id"]}" data-filename="{export_name}">{_copy("tools.export", lang)}</a>'
             f'<button id="focus" aria-pressed="false">{_copy("tools.focus", lang)}</button>'
             "</div>"
             f'<div id="format" hidden><button id="bold" type="button">{_copy("tools.bold", lang)}</button><button id="italic" type="button">{_copy("tools.italic", lang)}</button></div>'

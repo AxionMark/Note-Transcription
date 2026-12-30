@@ -174,10 +174,13 @@ class PageTest(NoteEditTest):
     def test_summarize_carries_the_raw_markdown(self):
         self.assertEqual(workbench.summarize(self.project)["note_source"], NOTE)
 
-    def test_the_export_link_is_an_absolute_path_not_a_fetch(self):
-        # 直接点链接才能触发浏览器存盘
+    def test_the_export_link_keeps_server_href_and_carries_expected_download_name(self):
+        # href 保留 /export 作兜底；左键点击时由前端下载此刻草稿，文件名与服务端一致
         page = self.request(f"/p/{self.pid}")[1]
-        self.assertIn(f'<a href="/export/{self.pid}">下载 Markdown</a>', page)
+        self.assertIn(f'class="tools-export" href="/export/{self.pid}"', page)
+        self.assertIn(f'class="header-export" href="/export/{self.pid}"', page)
+        self.assertEqual(page.count('data-filename="讲座.md"'), 2)
+        self.assertIn('data-filename="讲座.md">下载 Markdown</a>', page)
 
 
 if __name__ == "__main__":
