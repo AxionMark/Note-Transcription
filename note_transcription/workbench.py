@@ -19,7 +19,7 @@ from html import escape
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-from . import asr, config, i18n, jobs, llm, pipeline, tools
+from . import asr, config, i18n, jobs, llm, pipeline, tools, translate
 from .note import NOTE_FILE, format_clock
 from .storage import TRANSCRIPT_FILE, UPLOAD_SUBDIR, VIDEO_SUBDIR, Project, list_projects, project_id
 
@@ -122,6 +122,8 @@ class WorkbenchHandler(BaseHTTPRequestHandler):
             cookie_value(self.headers, i18n.COOKIE), self.headers.get("Accept-Language")
         )
         parts = [urllib.parse.unquote(p) for p in urllib.parse.urlparse(self.path).path.strip("/").split("/")]
+        if parts[0] == "api" and len(parts) == 3 and parts[2] == "translate":
+            return self._translate_captions(parts[1])
         if parts == ["api", "settings", "asr"]:
             return self._save_asr_settings()
         if parts == ["api", "settings", "asr", "test"]:
@@ -163,6 +165,94 @@ class WorkbenchHandler(BaseHTTPRequestHandler):
             self._text(403, self._copy("settings.err_forbidden"))
             return None
         return self._body(64 * 1024)
+
+    def _load_llm_for_translate(self) -> tuple[object | None, str, str]:
+        """返回 (provider, api_key, configError)；缺配置时不发起任何外部请求。"""
+        try:
+            provider = config.load_llm_provider(self.root_dir, lang=self.lang)
+        except (ValueError, OSError) as exc:
+            return None, "", translate.bad_config_message(str(exc), self.lang)
+        api_key = config.find_api_key(provider, self.root_dir, lang=self.lang)[0] or ""
+        if not api_key:
+            return provider, "", self._copy("trans.err_missing_config")
+        if not provider.base_url.startswith(("http://", "https://")):
+            return None, "", translate.bad_config_message(provider.base_url, self.lang)
+        return provider, api_key, ""
+
+    def _translate_preview(self, pid: str, target: str) -> None:
+        project = self._project(pid)
+        if project is None:
+            return self._text(404, self._copy("err.project"))
+        if target not in ("en", "zh"):
+            return self._json({"ok": False, "configError": self._copy("trans.err_missing_config")})
+        tr = project.read_json(TRANSCRIPT_FILE) or {}
+        pairs, by_sentence = translate.load_translation_units(tr)
+        char_count = sum(len(text) for _, text in pairs)
+        provider, api_key, cfg_err = self._load_llm_for_translate()
+        if not pairs:
+            cfg_err = cfg_err or self._copy("trans.err_no_units")
+        if char_count > translate.MAX_TRANSLATE_CHARS:
+            cfg_err = cfg_err or self._copy("trans.err_too_long", chars=char_count, max=translate.MAX_TRANSLATE_CHARS)
+        # 只为确认框提供非密钥信息：服务商标签、模型、地址、字数与目标语言；绝不含 api_key
+        provider_label = config.provider_label(provider, self.lang) if provider is not None else self._copy("settings.source_none")
+        model = provider.model if provider is not None else ""
+        base_url = provider.base_url if provider is not None else ""
+        has_key_real = bool(api_key)
+        self._json(
+            {
+                "ok": True,
+                "target": target,
+                "targetLabel": self._copy("cc.lang_en" if target == "en" else "cc.lang_zh"),
+                "providerLabel": provider_label,
+                "model": model,
+                "baseUrl": base_url,
+                "hasKey": has_key_real,
+                "configError": cfg_err,
+                "unitCount": len(pairs),
+                "charCount": char_count,
+                "bySentence": by_sentence,
+            }
+        )
+
+    def _translate_captions(self, pid: str) -> None:
+        payload = self._settings_payload()
+        if payload is None:
+            return
+        project = self._project(pid)
+        if project is None:
+            return self._text(404, self._copy("err.project"))
+        target = payload.get("targetLang")
+        if target not in ("en", "zh"):
+            return self._json({"ok": False, "kind": "config", "message": self._copy("trans.err_missing_config")})
+        provider, api_key, cfg_err = self._load_llm_for_translate()
+        if cfg_err:
+            return self._json({"ok": False, "kind": "config", "message": cfg_err})
+        tr = project.read_json(TRANSCRIPT_FILE) or {}
+        pairs, _ = translate.load_translation_units(tr)
+        char_count = sum(len(text) for _, text in pairs)
+        if not pairs:
+            return self._json({"ok": False, "kind": "config", "message": self._copy("trans.err_no_units")})
+        if char_count > translate.MAX_TRANSLATE_CHARS:
+            return self._json({"ok": False, "kind": "config", "message": self._copy("trans.err_too_long", chars=char_count, max=translate.MAX_TRANSLATE_CHARS)})
+        try:
+            reply = llm.chat(
+                provider, api_key, translate.build_messages(pairs, target),
+                temperature=0.0, timeout=90.0, attempts=1, lang=self.lang,
+            )
+        except (llm.LlmError, ValueError, OSError) as exc:
+            safe_err = str(exc).replace(api_key, "***")[:200]
+            return self._json({"ok": False, "kind": "service", "message": self._copy("trans.err_service", error=safe_err)})
+        expected_keys = [key for key, _ in pairs]
+        mapping, missing = translate.parse_translations(reply, expected_keys)
+        if mapping is None:
+            message = (
+                self._copy("trans.err_format")
+                if missing < 0
+                else self._copy("trans.err_incomplete", n=missing)
+            )
+            return self._json({"ok": False, "kind": "incomplete", "message": message})
+        # 只回内存 JSON：译文绝不写 transcript.json / note.md / 任何文件或日志
+        self._json({"ok": True, "target": target, "translations": mapping, "unitCount": len(mapping)})
 
     def _save_asr_settings(self) -> None:
         payload = self._settings_payload()
@@ -433,6 +523,9 @@ class WorkbenchHandler(BaseHTTPRequestHandler):
             if path.startswith("/static/"):
                 return self._static(path[len("/static/") :])
             parts = [urllib.parse.unquote(part) for part in path.strip("/").split("/")]
+            if parts[0] == "api" and len(parts) == 3 and parts[2] == "translate-preview":
+                target = (urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query).get("target") or [""])[0]
+                return self._translate_preview(parts[1], target)
             if parts[0] in {"p", "api"} and len(parts) == 2:
                 project = self._project(parts[1])
                 if project is None:
@@ -762,6 +855,14 @@ def page_html(project: Project, lang: str = i18n.DEFAULT) -> str:
             f'<button type="button" class="cc-close" id="cc-close" aria-label="{_copy("cc.close_label", lang)}">×</button></div>'
             f'<label class="cc-option" for="cc-original"><span>{_copy("cc.show_original", lang)}</span>'
             f'<input type="checkbox" id="cc-original"{cc_disabled}></label>'
+            '<div class="cc-bilingual-block">'
+            f'<label class="cc-option" for="cc-bilingual"><span>{_copy("cc.show_bilingual", lang)}</span>'
+            f'<input type="checkbox" id="cc-bilingual"{cc_disabled}></label>'
+            f'<button type="button" id="cc-trans-retry" class="cc-retry" hidden>{_copy("trans.retry_btn", lang)}</button>'
+            '<p id="cc-trans-status" class="cc-trans-status" role="status" aria-live="polite" hidden></p>'
+            f'<label class="cc-lang-label" for="cc-trans-lang"><span>{_copy("cc.target_lang_label", lang)}</span>'
+            f'<select id="cc-trans-lang"><option value="en">{_copy("cc.lang_en", lang)}</option><option value="zh">{_copy("cc.lang_zh", lang)}</option></select></label>'
+            '</div>'
             f'<p class="cc-hint" id="cc-no-transcript"{cc_hint_hidden}>{_copy("cc.no_transcript_hint", lang)}</p>'
             '</section>'
             f'<div class="player-bar" id="player-bar" role="group" aria-label="{_copy("tools.player_controls", lang)}"'
@@ -809,6 +910,16 @@ def page_html(project: Project, lang: str = i18n.DEFAULT) -> str:
         f'<button type="button" id="spend-ok" class="primary">{_copy("js.spend_ok", lang)}</button>'
         "</div></dialog>"
     )
+    trans_dialog = (
+        f'<dialog id="trans-confirm-dialog" aria-labelledby="trans-confirm-title"><h2 id="trans-confirm-title">{_copy("trans.confirm_title", lang)}</h2>'
+        '<ul class="trans-confirm-lines" id="trans-confirm-lines">'
+        '<li id="trans-line-service"></li><li id="trans-line-content"></li><li id="trans-line-lang"></li>'
+        f'<li>{_copy("trans.cost_line", lang)}</li><li>{_copy("trans.temp_line", lang)}</li>'
+        '</ul><div class="dialog-actions">'
+        f'<button type="button" id="trans-confirm-cancel">{_copy("js.spend_cancel", lang)}</button>'
+        f'<button type="button" id="trans-confirm-ok" class="primary">{_copy("trans.confirm_ok", lang)}</button>'
+        "</div></dialog>"
+    )
     return _shell(
         f'{summary["name"]} · {i18n.BRAND}',
         f'{head}<main class="split"><section class="player">{video}'
@@ -825,7 +936,7 @@ def page_html(project: Project, lang: str = i18n.DEFAULT) -> str:
         f'<button type="button" class="note-tab" id="tab-outline" role="tab" aria-selected="false" aria-controls="outline-panel">{_copy("note_tabs.outline", lang)}</button>'
         f'</div><div id="note-project-title" class="note-project-title" role="heading" aria-level="1">{escape(summary["name"])}</div><div id="view">{note}</div>'
         f'<div id="outline-panel" class="outline-panel" role="tabpanel" aria-labelledby="tab-outline" hidden></div></section></main>'
-        f"{spend_dialog}"
+        f"{spend_dialog}{trans_dialog}"
         f'<dialog id="leave-dialog" aria-labelledby="leave-title"><h2 id="leave-title">{_copy("leave.title", lang)}</h2>'
         f'<p>{_copy("leave.message", lang)}</p><div class="dialog-actions">'
         f'<button type="button" id="leave-stay">{_copy("leave.stay", lang)}</button>'

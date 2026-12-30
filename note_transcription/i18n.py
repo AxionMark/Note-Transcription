@@ -854,6 +854,60 @@ COPY: dict[str, tuple[str, str]] = {
         "当前视频还没有转写结果。请先关闭菜单，在上方处理步骤点击「转写」，完成后再打开这里开启字幕；这里不会显示任何示例字幕。",
         "No transcript for this video yet. Close this menu and click \"Transcribe\" in the process steps above to generate one, then reopen to enable captions. No sample captions are shown here.",
     ),
+    "cc.show_bilingual": ("显示译文（双语字幕）", "Translated captions"),
+    "cc.target_lang_label": ("译文语言", "Caption language"),
+    "cc.lang_en": ("英语", "English"),
+    "cc.lang_zh": ("简体中文", "Simplified Chinese"),
+    "trans.confirm_title": ("生成双语字幕确认", "Confirm translated captions"),
+    "trans.confirm_ok": ("确认并生成", "Confirm & generate"),
+    "trans.cost_line": (
+        "可能费用：调用你当前配置的笔记生成服务（LLM），按 Token 用量计费，可能产生少量费用（以服务商计费规则为准）。",
+        "Possible cost: calls your configured note-generation service (LLM); token usage may incur a small charge per provider pricing rules.",
+    ),
+    "trans.temp_line": (
+        "临时保留规则：译文只存于本次页面打开的内存中，切换项目、刷新或关闭后立即清除；不写入笔记、转写文件、浏览器存储或导出文件。",
+        "Temporary retention: translations live only in page memory while open and are cleared on project switch, refresh, or close; never written to notes, transcript files, browser storage, or exports.",
+    ),
+    "trans.retry_btn": ("重试翻译", "Retry translation"),
+    "trans.err_missing_config": (
+        "缺少笔记生成服务的 API Key 或有效配置。请先在侧栏「设置」里配置笔记生成服务并保存；本次未向任何服务发送文本。",
+        "Missing API key or valid note-generation service configuration. Set it up and save in Settings first; no text was sent to any service.",
+    ),
+    "trans.err_bad_config": (
+        "笔记生成服务配置无效：{detail}（未发送任何文本）",
+        "Invalid note-generation service configuration: {detail} (no text was sent)",
+    ),
+    "trans.err_no_units": ("当前视频没有可翻译的本地转写文本。", "No local transcript text available to translate."),
+    "trans.err_too_long": (
+        "转写文本过长（{chars} 字，上限 {max}），暂不能一次性翻译。",
+        "Transcript is too long ({chars} chars, limit {max}) to translate in one request.",
+    ),
+    "trans.err_incomplete": (
+        "服务返回的译文不完整（缺少 {n} 条编号译文）。已保留原文且未缓存半成品，可重试。",
+        "Service returned incomplete translations ({n} numbered items missing). Original text kept and partial output not cached; please retry.",
+    ),
+    "trans.err_format": (
+        "服务返回的内容无法按编号解析为译文 JSON。已保留原文，可重试。",
+        "Could not parse numbered JSON translations from the service reply. Original text kept; you can retry.",
+    ),
+    "trans.err_service": (
+        "翻译服务调用失败：{error}。原文保持不变，可主动重试。",
+        "Translation service call failed: {error}. Original text unchanged; you can retry.",
+    ),
+    "js.trans_line_service": (
+        "目标服务：{provider}（模型 {model}，接口地址 {url}）",
+        "Target service: {provider} (model {model}, endpoint {url})",
+    ),
+    "js.trans_line_content": (
+        "发送内容：当前视频本地转写文本，共 {count} {unitLabel}、约 {chars} 字（只发送转写文本，不发送音视频；时间一律取自本地转写）。",
+        "Text sent: current video's local transcript, {count} {unitLabel} (~{chars} chars). Only transcript text is sent, never audio/video; timing always comes from local transcript.",
+    ),
+    "js.trans_unit_sentence": ("句", "sentences"),
+    "js.trans_unit_chunk": ("段", "segments"),
+    "js.trans_line_lang": ("目标语言：{langLabel}", "Target language: {langLabel}"),
+    "js.trans_generating": ("正在请求笔记生成服务生成临时译文…", "Requesting temporary translations from the note service..."),
+    "js.trans_ready": ("译文已生成（只保留在本次页面打开期间）。", "Translations ready (kept only while this page stays open)."),
+    "js.trans_cached": ("已复用本次打开已缓存的译文，未重新发送文本。", "Reused translations cached in this session; nothing was re-sent."),
 }
 
 

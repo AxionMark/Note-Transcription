@@ -42,6 +42,16 @@ const ccClose = document.getElementById("cc-close");
 const ccOriginal = document.getElementById("cc-original");
 const ccNoTranscript = document.getElementById("cc-no-transcript");
 let originalCaptionOn = false;
+// #33 双语字幕内存态：只存本页 JS 内存（刷新/关页/切项目即销毁），不落盘也不写浏览器存储
+const ccBilingual = document.getElementById("cc-bilingual");
+const ccTransLang = document.getElementById("cc-trans-lang");
+const ccTransStatus = document.getElementById("cc-trans-status");
+const ccTransRetry = document.getElementById("cc-trans-retry");
+const transCaptionCache = Object.create(null);
+let bilingualCaptionOn = false;
+let activeTransLang = ccTransLang ? ccTransLang.value : "en";
+let lastCcRenderSig = null;
+let transReqSeq = 0;
 
 if (id) {
   fetch(`/api/${id}`)
@@ -2256,19 +2266,36 @@ function positionCcSubtitle() {
 
 function renderOriginalSubtitle() {
   if (!ccSubtitle) return;
-  if (!originalCaptionOn || !clip || !units.length || clip.ended) {
-    ccSubtitle.hidden = true;
-    ccSubtitle.textContent = "";
-    return;
-  }
-  const unit = captionUnitAt(clip.currentTime);
-  if (!unit || !unit.text.trim()) {
-    ccSubtitle.hidden = true;
-    ccSubtitle.textContent = "";
+  const unit = (clip && units.length && !clip.ended) ? captionUnitAt(clip.currentTime) : null;
+  const origText = (originalCaptionOn && unit) ? unit.text : "";
+  const langMap = transCaptionCache[activeTransLang];
+  const transText = (bilingualCaptionOn && unit && langMap) ? (langMap[unit.key] || "") : "";
+  if (!origText && !transText) {
+    if (lastCcRenderSig !== "") {
+      ccSubtitle.hidden = true;
+      ccSubtitle.textContent = "";
+      lastCcRenderSig = "";
+    }
     return;
   }
   positionCcSubtitle();
-  if (ccSubtitle.textContent !== unit.text) ccSubtitle.textContent = unit.text;
+  const sig = `${origText}\u0000${transText}`;
+  if (sig !== lastCcRenderSig) {
+    ccSubtitle.replaceChildren();
+    if (origText) {
+      const line = document.createElement("span");
+      line.className = "cc-line cc-line-orig";
+      line.textContent = origText;
+      ccSubtitle.append(line);
+    }
+    if (transText) {
+      const line = document.createElement("span");
+      line.className = "cc-line cc-line-trans";
+      line.textContent = transText;
+      ccSubtitle.append(line);
+    }
+    lastCcRenderSig = sig;
+  }
   ccSubtitle.hidden = false;
 }
 
@@ -2305,6 +2332,8 @@ function setCcMenu(open, moveFocus = true) {
   ccButton.setAttribute("aria-expanded", String(Boolean(open)));
   if (!moveFocus) return;
   if (open) {
+    const vb = document.getElementById("video-box");
+    if (vb && playerBar) ccMenu.style.maxHeight = `${Math.max(120, vb.clientHeight - playerBar.offsetHeight - 20)}px`; // 限制在画面区内，不遮控制条按钮
     positionCcSubtitle();
     const target = ccOriginal && !ccOriginal.disabled ? ccOriginal : ccClose;
     target?.focus({ preventScroll: true });
@@ -2343,7 +2372,7 @@ if (ccButton && ccMenu) {
     setCcMenu(false);
   }, true);
   document.addEventListener("mousedown", (event) => {
-    if (ccMenu.hidden || event.target.closest("#cc-menu") || event.target.closest("#cc-button")) return;
+    if (ccMenu.hidden || event.target.closest("#cc-menu") || event.target.closest("#cc-button") || event.target.closest("dialog")) return;
     setCcMenu(false, false);
   });
   if (window.ResizeObserver && playerBar) new ResizeObserver(() => positionCcSubtitle()).observe(playerBar);
@@ -2351,3 +2380,135 @@ if (ccButton && ccMenu) {
   clip?.addEventListener("ratechange", renderOriginalSubtitle);
   syncCcAvailability();
 }
+
+// #33 双语字幕流程：首次/重发先确认 5 要素；同语言缓存复用不再发；失败保原文可重试；迟到结果丢弃。
+(() => {
+  const dialog = document.getElementById("trans-confirm-dialog");
+  const okBtn = document.getElementById("trans-confirm-ok");
+  const cancelBtn = document.getElementById("trans-confirm-cancel");
+  const lineService = document.getElementById("trans-line-service");
+  const lineContent = document.getElementById("trans-line-content");
+  const lineLang = document.getElementById("trans-line-lang");
+  if (!dialog || !okBtn || !cancelBtn || !ccBilingual || !ccTransLang || !id) return;
+
+  function showStatus(text, isError = false) {
+    if (!ccTransStatus) return;
+    ccTransStatus.hidden = !text;
+    ccTransStatus.textContent = text || "";
+    ccTransStatus.classList.toggle("error", Boolean(text && isError));
+  }
+
+  function revertToggles() {
+    ccBilingual.checked = bilingualCaptionOn;
+    ccTransLang.value = activeTransLang;
+  }
+
+  async function postTranslation(lang, token) {
+    showStatus(t("js.trans_generating"));
+    if (ccTransRetry) ccTransRetry.hidden = true;
+    const reply = await fetch(`/api/${id}/translate`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "X-NT-Settings": "1" },
+      body: JSON.stringify({ targetLang: lang }),
+    }).catch(() => null);
+    const data = reply ? await reply.json().catch(() => null) : null;
+    if (token !== transReqSeq) return; // 已有更新请求/已切走或关闭：迟到结果一律不采用
+    if (!reply || !reply.ok || !data || !data.ok || !data.translations) {
+      bilingualCaptionOn = Boolean(bilingualCaptionOn && transCaptionCache[activeTransLang]);
+      revertToggles();
+      renderOriginalSubtitle();
+      showStatus((data && data.message) || t("js.no_response"), true);
+      if (ccTransRetry) ccTransRetry.hidden = false;
+      return;
+    }
+    transCaptionCache[lang] = data.translations; // 仅写内存对象
+    activeTransLang = lang;
+    bilingualCaptionOn = true;
+    ccBilingual.checked = true;
+    ccTransLang.value = lang;
+    if (ccTransRetry) ccTransRetry.hidden = true;
+    showStatus(t("js.trans_ready"));
+    renderOriginalSubtitle();
+  }
+
+  async function openConfirmOrFail(lang) {
+    const token = ++transReqSeq;
+    showStatus("");
+    const reply = await fetch(`/api/${id}/translate-preview?target=${encodeURIComponent(lang)}`).catch(() => null);
+    const preview = reply && reply.ok ? await reply.json().catch(() => null) : null;
+    if (token !== transReqSeq) return;
+    if (!preview || !preview.ok || preview.configError || !preview.hasKey) {
+      revertToggles();
+      showStatus((preview && preview.configError) || t("js.no_response"), true);
+      if (ccTransRetry) ccTransRetry.hidden = false;
+      return; // 缺配置/预览失败：连确认框都不开，更不发 /translate
+    }
+    if (ccTransRetry) ccTransRetry.hidden = true;
+    lineService.textContent = t("js.trans_line_service", {
+      provider: preview.providerLabel, model: preview.model, url: preview.baseUrl,
+    });
+    lineContent.textContent = t("js.trans_line_content", {
+      count: preview.unitCount,
+      unitLabel: t(preview.bySentence ? "js.trans_unit_sentence" : "js.trans_unit_chunk"),
+      chars: preview.charCount,
+    });
+    lineLang.textContent = t("js.trans_line_lang", { langLabel: preview.targetLabel });
+
+    let confirmed = false;
+    const onCancel = () => dialog.close();
+    const onOk = () => {
+      confirmed = true;
+      dialog.close();
+      void postTranslation(lang, token);
+    };
+    const onClose = () => {
+      okBtn.removeEventListener("click", onOk);
+      cancelBtn.removeEventListener("click", onCancel);
+      dialog.removeEventListener("close", onClose);
+      if (!confirmed) revertToggles(); // 取消按钮或 Esc 关闭：不发送任何翻译 POST
+    };
+    okBtn.addEventListener("click", onOk);
+    cancelBtn.addEventListener("click", onCancel);
+    dialog.addEventListener("close", onClose);
+    dialog.showModal();
+  }
+
+  ccBilingual.addEventListener("change", () => {
+    const wantLang = ccTransLang.value;
+    if (!ccBilingual.checked) {
+      transReqSeq++;
+      bilingualCaptionOn = false;
+      renderOriginalSubtitle();
+      return;
+    }
+    if (transCaptionCache[wantLang]) {
+      activeTransLang = wantLang;
+      bilingualCaptionOn = true;
+      if (ccTransRetry) ccTransRetry.hidden = true;
+      showStatus(t("js.trans_cached"));
+      renderOriginalSubtitle();
+      return;
+    }
+    ccBilingual.checked = false;
+    void openConfirmOrFail(wantLang);
+  });
+
+  ccTransLang.addEventListener("change", () => {
+    const lang = ccTransLang.value;
+    if (transCaptionCache[lang]) {
+      activeTransLang = lang;
+      renderOriginalSubtitle();
+      return;
+    }
+    if (bilingualCaptionOn) {
+      ccTransLang.value = activeTransLang;
+      void openConfirmOrFail(lang);
+    } else {
+      activeTransLang = lang; // 只选语言不发送，开启时再确认
+    }
+  });
+
+  ccTransRetry?.addEventListener("click", () => {
+    void openConfirmOrFail(ccTransLang.value || activeTransLang);
+  });
+})();
