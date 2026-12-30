@@ -846,6 +846,14 @@ COPY: dict[str, tuple[str, str]] = {
         "自动保存失败：{error}。最新内容仍保留在编辑器里，可点「重试保存」重试，继续输入也会自动再存。",
         "Autosave failed: {error}. Your latest draft is still in the editor. Click Retry save, or keep typing to retry automatically.",
     ),
+    "cc.menu_title": ("字幕", "Subtitles"),
+    "cc.close_label": ("关闭字幕菜单", "Close subtitle menu"),
+    "cc.show_original": ("显示原文字幕", "Show transcript captions"),
+    "cc.button_label": ("字幕菜单（CC）", "Captions menu (CC)"),
+    "cc.no_transcript_hint": (
+        "当前视频还没有转写结果。请先关闭菜单，在上方处理步骤点击「转写」，完成后再打开这里开启字幕；这里不会显示任何示例字幕。",
+        "No transcript for this video yet. Close this menu and click \"Transcribe\" in the process steps above to generate one, then reopen to enable captions. No sample captions are shown here.",
+    ),
 }
 
 

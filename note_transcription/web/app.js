@@ -34,6 +34,14 @@ let speed = 1;
 let units = []; // 原文面板成行的单位：有句级时间就用句子，否则退回片段
 let bySentence = false;
 let rows = {}; // "s7" / "seg3" -> 单位，笔记里的时间标记按这个找落点
+// 工单 #32 CC 元素与开关状态提前声明：syncPlayerBar() 在下方顶层就会同步执行并调用字幕渲染
+const ccSubtitle = document.getElementById("cc-subtitle");
+const ccMenu = document.getElementById("cc-menu");
+const ccButton = document.getElementById("cc-button");
+const ccClose = document.getElementById("cc-close");
+const ccOriginal = document.getElementById("cc-original");
+const ccNoTranscript = document.getElementById("cc-no-transcript");
+let originalCaptionOn = false;
 
 if (id) {
   fetch(`/api/${id}`)
@@ -146,6 +154,7 @@ function shape(data) {
   bySentence = sentences.length > 0;
   units = bySentence ? sentences : segments;
   rows = Object.fromEntries([...segments, ...sentences].map((unit) => [unit.key, unit]));
+  syncCcAvailability();
 }
 
 function unitOf(item, key) {
@@ -308,6 +317,7 @@ function syncPlayerBar() {
     fullscreenButton.setAttribute("aria-label", label);
     fullscreenButton.setAttribute("aria-pressed", String(Boolean(document.fullscreenElement)));
   }
+  renderOriginalSubtitle();
 }
 
 function togglePlay() {
@@ -2226,3 +2236,118 @@ if (clip && id) {
     }
   });
 })();
+
+// 工单 #32：本地原文字幕（只用已加载的本地 transcript units，不走云端、不受原文搜索或跟随开关影响）。
+
+function captionUnitAt(at) {
+  if (!units.length || !clip || clip.ended) return null;
+  let lo = 0, hi = units.length - 1, found = null;
+  while (lo <= hi) {
+    const mid = (lo + hi) >> 1;
+    if (units[mid].start <= at) { found = units[mid]; lo = mid + 1; } else hi = mid - 1;
+  }
+  return found && at < found.end ? found : null;
+}
+
+function positionCcSubtitle() {
+  if (!ccSubtitle || !playerBar) return;
+  ccSubtitle.style.bottom = `${playerBar.offsetHeight + 14}px`; // 始终位于控制条上方，普通与全屏都不遮控制条
+}
+
+function renderOriginalSubtitle() {
+  if (!ccSubtitle) return;
+  if (!originalCaptionOn || !clip || !units.length || clip.ended) {
+    ccSubtitle.hidden = true;
+    ccSubtitle.textContent = "";
+    return;
+  }
+  const unit = captionUnitAt(clip.currentTime);
+  if (!unit || !unit.text.trim()) {
+    ccSubtitle.hidden = true;
+    ccSubtitle.textContent = "";
+    return;
+  }
+  positionCcSubtitle();
+  if (ccSubtitle.textContent !== unit.text) ccSubtitle.textContent = unit.text;
+  ccSubtitle.hidden = false;
+}
+
+function syncCcAvailability() {
+  if (!ccOriginal) return;
+  const has = units.length > 0;
+  ccOriginal.disabled = !has;
+  if (ccNoTranscript) ccNoTranscript.hidden = has;
+  if (!has && originalCaptionOn) {
+    originalCaptionOn = false;
+    ccOriginal.checked = false;
+    ccButton?.classList.remove("cc-on");
+  }
+  renderOriginalSubtitle();
+}
+
+function captionTick() {
+  if (!originalCaptionOn || !clip) return;
+  renderOriginalSubtitle();
+  requestAnimationFrame(captionTick); // 开关开着就持续跟帧，保证句间空白与结束边界不残留上一句
+}
+
+function setOriginalCaption(on) {
+  originalCaptionOn = Boolean(on) && units.length > 0;
+  if (ccOriginal) ccOriginal.checked = originalCaptionOn;
+  ccButton?.classList.toggle("cc-on", originalCaptionOn);
+  renderOriginalSubtitle();
+  if (originalCaptionOn) requestAnimationFrame(captionTick);
+}
+
+function setCcMenu(open, moveFocus = true) {
+  if (!ccMenu || !ccButton) return;
+  ccMenu.hidden = !open;
+  ccButton.setAttribute("aria-expanded", String(Boolean(open)));
+  if (!moveFocus) return;
+  if (open) {
+    positionCcSubtitle();
+    const target = ccOriginal && !ccOriginal.disabled ? ccOriginal : ccClose;
+    target?.focus({ preventScroll: true });
+  } else {
+    ccButton.focus({ preventScroll: true });
+  }
+}
+
+if (ccButton && ccMenu) {
+  ccButton.addEventListener("click", () => setCcMenu(ccMenu.hidden));
+  ccClose?.addEventListener("click", () => setCcMenu(false));
+  ccOriginal?.addEventListener("change", () => setOriginalCaption(ccOriginal.checked));
+  ccMenu.addEventListener("keydown", (event) => {
+    if (event.key === "Escape") {
+      event.preventDefault();
+      event.stopPropagation();
+      setCcMenu(false);
+      return;
+    }
+    if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+      const focusables = [...ccMenu.querySelectorAll("button, input:not(:disabled)")];
+      if (!focusables.length) return;
+      const at = focusables.indexOf(document.activeElement);
+      const step = event.key === "ArrowDown" ? 1 : -1;
+      event.preventDefault();
+      focusables[(at + step + focusables.length) % focusables.length]?.focus({ preventScroll: true });
+    }
+  });
+  document.addEventListener("keydown", (event) => {
+    if (event.key !== "Escape" || ccMenu.hidden) return;
+    if (document.querySelector("dialog[open]")) return;
+    const sp = document.getElementById("settings-view");
+    if (sp && !sp.hidden) return;
+    event.preventDefault();
+    event.stopPropagation();
+    setCcMenu(false);
+  }, true);
+  document.addEventListener("mousedown", (event) => {
+    if (ccMenu.hidden || event.target.closest("#cc-menu") || event.target.closest("#cc-button")) return;
+    setCcMenu(false, false);
+  });
+  if (window.ResizeObserver && playerBar) new ResizeObserver(() => positionCcSubtitle()).observe(playerBar);
+  document.addEventListener("fullscreenchange", () => { positionCcSubtitle(); renderOriginalSubtitle(); });
+  clip?.addEventListener("ratechange", renderOriginalSubtitle);
+  syncCcAvailability();
+}

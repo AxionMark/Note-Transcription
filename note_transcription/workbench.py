@@ -698,7 +698,9 @@ def _desk_banner(lang: str) -> str:
 
 def page_html(project: Project, lang: str = i18n.DEFAULT) -> str:
     summary = summarize(project, lang)
-    precision = api_payload(project, lang)["precision"]
+    api_data = api_payload(project, lang)
+    precision = api_data["precision"]
+    has_caption = bool(api_data["segments"] or api_data["sentences"])
     export_name = escape(download_name(project), quote=True)
     header_export = (
         f'<a class="header-export" href="/export/{summary["id"]}" data-filename="{export_name}">{_copy("tools.export", lang)}</a>'
@@ -748,10 +750,20 @@ def page_html(project: Project, lang: str = i18n.DEFAULT) -> str:
         secs = summary["seconds"]
         max_time = f"{float(secs):.1f}" if isinstance(secs, (int, float)) else "0"
         total_label = clock_text(secs, lang) if isinstance(secs, (int, float)) else "00:00"
+        cc_disabled = "" if has_caption else " disabled"
+        cc_hint_hidden = " hidden" if has_caption else ""
         video = (
             '<div class="video-box" id="video-box">'
             '<video id="clip" playsinline preload="metadata" '
             f'src="/media/{summary["id"]}/playback.mp4"></video>'
+            f'<div class="cc-subtitle" id="cc-subtitle" hidden></div>'
+            f'<section class="cc-menu" id="cc-menu" aria-label="{_copy("cc.menu_title", lang)}" hidden>'
+            f'<div class="cc-menu-head"><strong>{_copy("cc.menu_title", lang)}</strong>'
+            f'<button type="button" class="cc-close" id="cc-close" aria-label="{_copy("cc.close_label", lang)}">×</button></div>'
+            f'<label class="cc-option" for="cc-original"><span>{_copy("cc.show_original", lang)}</span>'
+            f'<input type="checkbox" id="cc-original"{cc_disabled}></label>'
+            f'<p class="cc-hint" id="cc-no-transcript"{cc_hint_hidden}>{_copy("cc.no_transcript_hint", lang)}</p>'
+            '</section>'
             f'<div class="player-bar" id="player-bar" role="group" aria-label="{_copy("tools.player_controls", lang)}"'
             f' data-play="{_copy("tools.play", lang)}" data-pause="{_copy("tools.pause", lang)}"'
             f' data-mute="{_copy("tools.mute", lang)}" data-unmute="{_copy("tools.unmute", lang)}"'
@@ -762,6 +774,7 @@ def page_html(project: Project, lang: str = i18n.DEFAULT) -> str:
             f'<span id="time">00:00 / {total_label}</span>'
             f'<button id="speed" type="button" title="{_copy("tools.speed", lang)}" aria-label="{_copy("tools.speed", lang)}">1×</button>'
             f'<button id="mute" type="button" aria-label="{_copy("tools.mute", lang)}" aria-pressed="false">{_copy("tools.mute", lang)}</button>'
+            f'<button id="cc-button" type="button" aria-label="{_copy("cc.button_label", lang)}" title="{_copy("cc.button_label", lang)}" aria-controls="cc-menu" aria-expanded="false" aria-haspopup="true">CC</button>'
             f'<button id="fullscreen" type="button" aria-label="{_copy("tools.fullscreen", lang)}" aria-pressed="false">{_copy("tools.fullscreen", lang)}</button>'
             '</div></div></div>'
         )
