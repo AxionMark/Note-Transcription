@@ -4,15 +4,36 @@ from __future__ import annotations
 
 import json
 import re
+from dataclasses import dataclass
 
 from .i18n import DEFAULT, t
+from .storage import TRANSCRIPT_FILE, Project
 
 MAX_TRANSLATE_CHARS = 80_000
 
 FENCE = re.compile(r"^```(?:json)?\s*|\s*```$", re.I)
 
 
-def load_translation_units(transcript: dict) -> tuple[list[tuple[str, str]], bool]:
+@dataclass(frozen=True)
+class CaptionText:
+    pairs: list[tuple[str, str]]
+    by_sentence: bool
+    char_count: int
+    error: str
+
+
+def load_caption_text(project: Project, lang: str) -> CaptionText:
+    pairs, by_sentence = _units(project.read_json(TRANSCRIPT_FILE) or {})
+    count = sum(len(text) for _, text in pairs)
+    error = ""
+    if not pairs:
+        error = t("trans.err_no_units", lang)
+    elif count > MAX_TRANSLATE_CHARS:
+        error = t("trans.err_too_long", lang, chars=count, max=MAX_TRANSLATE_CHARS)
+    return CaptionText(pairs, by_sentence, count, error)
+
+
+def _units(transcript: dict) -> tuple[list[tuple[str, str]], bool]:
     """返回 ([(与前端 unit.key 一致的编号, 原文)], 是否句级)。编号与前端 shape() 完全一致。"""
     sentences = []
     for seg in transcript.get("segments") or []:

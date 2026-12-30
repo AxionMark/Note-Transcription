@@ -6,15 +6,13 @@ import json
 import os
 import shutil
 import tempfile
-import threading
-import time
 import urllib.error
 import urllib.request
 import unittest
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from http.server import BaseHTTPRequestHandler
 from pathlib import Path
 
-from note_transcription import translate, workbench
+from note_transcription import workbench
 from note_transcription.storage import open_project, project_id
 from unittest import mock
 from tests.http_support import start_server, stop_server
@@ -31,7 +29,6 @@ class FakeLlm:
         self.requests: list[dict] = []
         self.next_reply: object = None
         self.status = 200
-        self.delay = 0.0
 
         outer = self
 
@@ -43,19 +40,16 @@ class FakeLlm:
                 except ValueError:
                     parsed = {}
                 outer.requests.append({"path": self.path, "auth": self.headers.get("Authorization"), "x_api_key": self.headers.get("x-api-key"), "json": parsed})
-                if outer.delay:
-                    time.sleep(outer.delay)
                 status = outer.status
                 reply = outer.next_reply
                 if reply is None:
                     # 默认按用户消息里的 [key] 编号原样造映射
                     keys = [line.split("]", 1)[0].lstrip("[") for line in str(parsed.get("messages", [{}])[-1].get("content", "")).splitlines() if line.startswith("[")]
                     reply = {k: f"TR::{k}" for k in keys}
+                content = reply if isinstance(reply, str) else json.dumps(reply, ensure_ascii=False)
                 if self.path.endswith("/messages"):
-                    content = reply if isinstance(reply, str) else json.dumps(reply, ensure_ascii=False)
                     payload = {"content": [{"type": "text", "text": content}]}
                 else:
-                    content = reply if isinstance(reply, str) else json.dumps(reply, ensure_ascii=False)
                     payload = {"choices": [{"message": {"content": content}}]}
                 body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
                 try:
@@ -70,16 +64,11 @@ class FakeLlm:
             def log_message(self, *args):
                 pass
 
-        self.server = ThreadingHTTPServer(("127.0.0.1", 0), H)
-        self.server.daemon_threads = True
-        self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
-        self.thread.start()
+        self.server, self.thread = start_server(H)
         self.base_url = f"http://127.0.0.1:{self.server.server_address[1]}/v1"
 
     def close(self) -> None:
-        self.server.shutdown()
-        self.server.server_close()
-        self.thread.join(timeout=5)
+        stop_server(self.server, self.thread)
 
 
 class TranslateTest(unittest.TestCase):
@@ -123,7 +112,7 @@ class TranslateTest(unittest.TestCase):
         self.base = f"http://127.0.0.1:{self.server.server_address[1]}"
 
     def set_openai_env(self, with_key: bool = True) -> None:
-        lines = [f"NT_LLM_PROVIDER=openai", f"NT_LLM_BASE_URL={self.llm.base_url}", "NT_LLM_MODEL=trans-model-33"]
+        lines = ["NT_LLM_PROVIDER=openai", f"NT_LLM_BASE_URL={self.llm.base_url}", "NT_LLM_MODEL=trans-model-33"]
         if with_key:
             lines.append(f"NT_LLM_API_KEY={LLM_KEY}")
         (self.data_dir / ".env").write_text("\n".join(lines) + "\n", encoding="utf-8")
@@ -180,6 +169,29 @@ class TranslateTest(unittest.TestCase):
         status, _ = self.post_json(f"/api/{self.pid}/translate", {"targetLang": "en"}, headers={"Content-Type": "application/json"})
         self.assertEqual(status, 403)
         self.assertEqual(self.llm.requests, [], "缺本地校验头的跨站请求不得触发翻译")
+
+    def test_preview_and_send_recheck_the_current_text_at_the_limit(self):
+        path = f"/api/{self.pid}/translate"
+        target = {"targetLang": "en"}
+        preview = path + "-preview?target=en"
+        for size in (80_000, 80_001, 0):
+            with self.subTest(size=size):
+                segment = {"index": 1, "text": "  " + "字" * size}
+                self.project.write_json("transcript.json", {"segments": [segment]})
+                plan = self.get_json(preview)
+                self.assertEqual(plan["charCount"], size)
+                _, result = self.post_json(path, target)
+                if size == 80_000:
+                    self.assertEqual(plan["configError"], "")
+                    self.assertTrue(result["ok"])
+                    self.project.write_json("transcript.json", {"segments": []})
+                    _, changed = self.post_json(path, target)
+                    self.assertFalse(changed["ok"])
+                else:
+                    self.assertFalse(result["ok"])
+                    self.assertIn("过长" if size else "没有可翻译", plan["configError"])
+                    self.assertEqual(result["message"], plan["configError"])
+                self.assertEqual(len(self.llm.requests), 1)
 
     def test_translate_maps_by_ids_keeps_time_local_and_writes_nothing_to_disk(self):
         before_tree = sorted(str(p.relative_to(self.data_dir)) for p in self.data_dir.rglob("*") if p.is_file())
@@ -243,10 +255,6 @@ class TranslateTest(unittest.TestCase):
         self.assertNotIn(LLM_KEY, json.dumps(r1), "上游报错回显 key 时也必须脱敏")
 
         self.llm.status = 200
-        (self.data_dir / ".env").write_text(
-            f"NT_LLM_PROVIDER=anthropic\nNT_LLM_BASE_URL={self.llm.base_url}\nNT_LLM_MODEL=claude-trans-33\nNT_LLM_API_KEY=anth-key-123456\n",
-            encoding="utf-8",
-        )
         # anthropic base_url 不带 /v1 结尾时 endpoint 直接接 /messages
         anth_base = self.llm.base_url[:-3]
         (self.data_dir / ".env").write_text(

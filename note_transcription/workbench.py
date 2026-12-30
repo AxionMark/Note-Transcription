@@ -1,7 +1,4 @@
-"""本地工作台：标准库 HTTP 服务，把已经生成的产物摆进浏览器。见工单 #3。
-
-只监听 127.0.0.1，只做读操作——工作台不接收上传，视频路径也不回给页面。
-"""
+"""帧记本地工作台。"""
 
 from __future__ import annotations
 
@@ -117,7 +114,6 @@ class WorkbenchHandler(BaseHTTPRequestHandler):
         self.end_headers()
 
     def do_POST(self) -> None:  # noqa: N802 - 方法名由 BaseHTTPRequestHandler 规定
-        """两个写操作：收一个视频文件，或对已导入的项目启动一条本地流水线。"""
         self.lang = i18n.from_request(
             cookie_value(self.headers, i18n.COOKIE), self.headers.get("Accept-Language")
         )
@@ -185,19 +181,12 @@ class WorkbenchHandler(BaseHTTPRequestHandler):
             return self._text(404, self._copy("err.project"))
         if target not in ("en", "zh"):
             return self._json({"ok": False, "configError": self._copy("trans.err_missing_config")})
-        tr = project.read_json(TRANSCRIPT_FILE) or {}
-        pairs, by_sentence = translate.load_translation_units(tr)
-        char_count = sum(len(text) for _, text in pairs)
+        captions = translate.load_caption_text(project, self.lang)
         provider, api_key, cfg_err = self._load_llm_for_translate()
-        if not pairs:
-            cfg_err = cfg_err or self._copy("trans.err_no_units")
-        if char_count > translate.MAX_TRANSLATE_CHARS:
-            cfg_err = cfg_err or self._copy("trans.err_too_long", chars=char_count, max=translate.MAX_TRANSLATE_CHARS)
         # 只为确认框提供非密钥信息：服务商标签、模型、地址、字数与目标语言；绝不含 api_key
         provider_label = config.provider_label(provider, self.lang) if provider is not None else self._copy("settings.source_none")
         model = provider.model if provider is not None else ""
         base_url = provider.base_url if provider is not None else ""
-        has_key_real = bool(api_key)
         self._json(
             {
                 "ok": True,
@@ -206,11 +195,11 @@ class WorkbenchHandler(BaseHTTPRequestHandler):
                 "providerLabel": provider_label,
                 "model": model,
                 "baseUrl": base_url,
-                "hasKey": has_key_real,
-                "configError": cfg_err,
-                "unitCount": len(pairs),
-                "charCount": char_count,
-                "bySentence": by_sentence,
+                "hasKey": bool(api_key),
+                "configError": cfg_err or captions.error,
+                "unitCount": len(captions.pairs),
+                "charCount": captions.char_count,
+                "bySentence": captions.by_sentence,
             }
         )
 
@@ -227,22 +216,18 @@ class WorkbenchHandler(BaseHTTPRequestHandler):
         provider, api_key, cfg_err = self._load_llm_for_translate()
         if cfg_err:
             return self._json({"ok": False, "kind": "config", "message": cfg_err})
-        tr = project.read_json(TRANSCRIPT_FILE) or {}
-        pairs, _ = translate.load_translation_units(tr)
-        char_count = sum(len(text) for _, text in pairs)
-        if not pairs:
-            return self._json({"ok": False, "kind": "config", "message": self._copy("trans.err_no_units")})
-        if char_count > translate.MAX_TRANSLATE_CHARS:
-            return self._json({"ok": False, "kind": "config", "message": self._copy("trans.err_too_long", chars=char_count, max=translate.MAX_TRANSLATE_CHARS)})
+        captions = translate.load_caption_text(project, self.lang)
+        if captions.error:
+            return self._json({"ok": False, "kind": "config", "message": captions.error})
         try:
             reply = llm.chat(
-                provider, api_key, translate.build_messages(pairs, target),
+                provider, api_key, translate.build_messages(captions.pairs, target),
                 temperature=0.0, timeout=90.0, attempts=1, lang=self.lang,
             )
         except (llm.LlmError, ValueError, OSError) as exc:
             safe_err = str(exc).replace(api_key, "***")[:200]
             return self._json({"ok": False, "kind": "service", "message": self._copy("trans.err_service", error=safe_err)})
-        expected_keys = [key for key, _ in pairs]
+        expected_keys = [key for key, _ in captions.pairs]
         mapping, missing = translate.parse_translations(reply, expected_keys)
         if mapping is None:
             message = (
