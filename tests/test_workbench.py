@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import socket
 import unittest
 import urllib.request
 
@@ -75,6 +76,18 @@ class MediaTest(WorkbenchTest):
         self.assertEqual(body, bytes(range(10, 20)))
         self.assertEqual(headers["Content-Range"], "bytes 10-19/1024")
         self.assertEqual(headers["Content-Length"], "10")
+
+    def test_range_sends_no_extra_bytes_after_content_length(self):
+        # urllib 会自动截断到 Content-Length，直接读取连接才能看到多发的数据。
+        with socket.create_connection(self.server.server_address, timeout=5) as client:
+            client.sendall((
+                f"GET {self.route} HTTP/1.1\r\nHost: localhost\r\n"
+                "Range: bytes=10-19\r\nConnection: close\r\n\r\n"
+            ).encode("ascii"))
+            with client.makefile("rb") as stream:
+                _, body = stream.read().split(b"\r\n\r\n", 1)
+        self.assertEqual(len(body), 10)
+        self.assertEqual(body, bytes(range(10, 20)))
 
     def test_open_ended_and_suffix_ranges(self):
         self.assertEqual(self.get(self.route, {"Range": "bytes=1022-"})[2], b"\xfe\xff")

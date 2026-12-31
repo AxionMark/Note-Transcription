@@ -5,7 +5,6 @@ from __future__ import annotations
 import json
 import os
 import re
-import shutil
 import subprocess
 import urllib.parse
 import uuid
@@ -160,7 +159,14 @@ class LocalHandler(BaseHTTPRequestHandler):
         self.end_headers()
         with target.open("rb") as handle:
             handle.seek(start)
-            shutil.copyfileobj(handle, self.wfile, length)
+            remaining = length
+            while remaining:
+                block = handle.read(min(remaining, 64 * 1024))
+                if not block:
+                    self.close_connection = True
+                    break
+                self.wfile.write(block)
+                remaining -= len(block)
 
     def _thumb(self, pid: str) -> None:
         """从本地 playback.mp4 抽一帧做侧栏小预览，缓存在数据目录里（不进仓库）。"""
