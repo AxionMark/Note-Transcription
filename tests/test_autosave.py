@@ -98,3 +98,12 @@ class ConflictUiRenderTest(NoteEditTest):
         page = self.request(f"/p/{self.pid}")[1]
         self.assertNotIn('id="conflict-bar"', page)
         self.assertNotIn('id="conflict-reload-dialog"', page)
+
+
+class LanguageRestoreOrderTest(NoteEditTest):
+    def test_restore_call_runs_after_editor_state_declarations(self):
+        bundle = self.request("/static/app.js")[1]
+        self.assertIn('restoreLanguageSwitch("nt-language-switch:" + id);', bundle)
+        last_call = bundle.rfind('restoreLanguageSwitch("nt-language-switch:" + id);')
+        self.assertGreater(last_call, bundle.index("let lastSavedMarkdown"))
+        self.assertGreater(last_call, bundle.index("let saveConflict"))

@@ -21,17 +21,27 @@ if (focusButton) {
 const languageLink = document.querySelector(".lang");
 if (id && languageLink) {
   const switchStateKey = "nt-language-switch:" + id;
-  restoreLanguageSwitch(switchStateKey);
   languageLink.addEventListener("click", (event) => {
     if (event.defaultPrevented || event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
     event.preventDefault();
     const targetHref = languageLink.href;
     const state = {lang: languageLink.pathname.split("/").pop(), time: clip?.currentTime};
     void (async () => {
-      // #30：切语言先把草稿自动落盘；万一失败仍把草稿 HTML 放 sessionStorage 兜底恢复
-      if (editingNote || hasUnsavedChanges() || saveCyclePromise) await runSaveCycle(true);
-      if (hasUnsavedChanges() && view) state.draft = view.innerHTML;
-      else if (!editingNote && view?.hidden && editor) state.draft = editor.value;
+      // #30 / #37：切语言先冲刷草稿；写入失败仍带草稿跨页，并在新语言下恢复失败提示与重试入口
+      let lastResult = null;
+      if (!saveConflict && (editingNote || hasUnsavedChanges() || saveCyclePromise)) lastResult = await runSaveCycle(true);
+      if (hasUnsavedChanges() && view) {
+        state.draft = view.innerHTML;
+        if (saveConflict || (lastResult && !lastResult.ok && lastResult.conflict)) {
+          state.conflict = true;
+          state.error = lastResult?.error || "";
+        } else if (state.draft && (noteSaveErrorShown || (lastResult && !lastResult.ok))) {
+          state.saveFailed = true;
+          state.error = lastResult?.error || "";
+        }
+      } else if (!editingNote && view?.hidden && editor) {
+        state.draft = editor.value;
+      }
       try {
         sessionStorage.setItem(switchStateKey, JSON.stringify(state));
       } catch {
@@ -47,7 +57,7 @@ function restoreLanguageSwitch(key) {
   let state;
   try {
     state = JSON.parse(sessionStorage.getItem(key));
-    if (state?.lang !== window.NT.lang) return;
+    if (!state || state.lang !== window.NT.lang) return;
     sessionStorage.removeItem(key);
   } catch {
     return;
@@ -57,14 +67,17 @@ function restoreLanguageSwitch(key) {
     if (clip.readyState) seekBack();
     else clip.addEventListener("loadedmetadata", seekBack, {once: true});
   }
-  if (typeof state.draft === "string" && view) {
+  if (typeof state.draft === "string" && view && editor) {
     const cleanHtml = view.innerHTML;
+    const diskMarkdown = editor.value;
     view.replaceChildren(safeEditorDraft(state.draft));
     setEditing(true);
-    lastSavedMarkdown = editor ? editor.value : lastSavedMarkdown;
-    savedMarkdown = lastSavedMarkdown;
-    draftBaseline = cleanHtml; // 恢复的是未落盘兜底草稿：保持脏状态以便自动重存与离开提示
-    setTimeout(() => scheduleAutosave(), 50);
+    lastSavedMarkdown = diskMarkdown;
+    savedMarkdown = diskMarkdown;
+    draftBaseline = cleanHtml; // 未落盘草稿相对干净原文保持脏状态
+    if (state.conflict) enterSaveConflict(state.error || t("js.save_conflict_status"));
+    else if (state.saveFailed) showAutosaveFailure(state.error || t("js.no_response"));
+    else setTimeout(() => scheduleAutosave(), 50);
   }
 }
 
@@ -437,3 +450,6 @@ async function save() {
     saveButton.disabled = false;
   }
 }
+
+// 所有编辑状态变量初始化后再恢复跨语言草稿，避免 TDZ 中断整段打包脚本（工单 #37）。
+if (id) restoreLanguageSwitch("nt-language-switch:" + id);
