@@ -8,7 +8,6 @@ import io
 import json
 import shutil
 import subprocess
-import tempfile
 import threading
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
@@ -18,6 +17,7 @@ from pathlib import Path
 from unittest import mock
 
 from note_transcription.cli import main
+from tests import temp_dir
 from tests.http_support import start_server, stop_server
 from tests.provider_support import isolate_providers
 
@@ -155,8 +155,7 @@ def make_video(target: Path, loud: int, quiet: int, rounds: int) -> None:
 class TranscribeCase(unittest.TestCase):
     def setUp(self) -> None:
         self.fake = FakeAsr()
-        self.tmp = Path(tempfile.mkdtemp(prefix="nt-transcribe-"))
-        self.addCleanup(shutil.rmtree, self.tmp, True)
+        self.tmp = temp_dir(self, "nt-transcribe-")
         self.server, self.server_thread = start_server(Handler)
         self.addCleanup(stop_server, self.server, self.server_thread)
         self.server.fake = self.fake

@@ -5,12 +5,12 @@ from __future__ import annotations
 import json
 import shutil
 import subprocess
-import tempfile
 import unittest
 from pathlib import Path
 
 from note_transcription.cli import main
 from note_transcription.storage import project_id
+from tests import temp_dir
 
 
 def ffprobe_json(target: Path) -> dict:
@@ -35,8 +35,7 @@ class PrepareTest(unittest.TestCase):
     def setUp(self) -> None:
         if shutil.which("ffmpeg") is None:
             self.skipTest("本机没有 ffmpeg")
-        self.tmp = Path(tempfile.mkdtemp(prefix="nt-prepare-"))
-        self.addCleanup(shutil.rmtree, self.tmp, True)
+        self.tmp = temp_dir(self, "nt-prepare-")
         self.data_dir = self.tmp / "data"
         self.root = self.data_dir / "videos"
 

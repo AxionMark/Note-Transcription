@@ -8,9 +8,7 @@ from __future__ import annotations
 
 import json
 import os
-import shutil
 import socket
-import tempfile
 import threading
 import unittest
 import urllib.request
@@ -21,6 +19,7 @@ from unittest import mock
 
 from note_transcription import desktop, storage, tools, workbench
 from note_transcription.storage import Project
+from tests import temp_dir
 from tests.http_support import fetch, start_server, stop_server
 
 PROJECT = "a3b5ecfd27bf"
@@ -40,8 +39,7 @@ class DesktopCase(unittest.TestCase):
     """起一个真的桌面会话，用完把全局状态恢复成 `nt serve` 那套。"""
 
     def setUp(self) -> None:
-        self.tmp = Path(tempfile.mkdtemp(prefix="nt-desk-"))
-        self.addCleanup(shutil.rmtree, self.tmp, True)
+        self.tmp = temp_dir(self, "nt-desk-")
         self.addCleanup(tools.set_search_dir, tools._search_dir)
         self.addCleanup(setattr, workbench, "DESKTOP", None)
         self.session: desktop.Session | None = None
@@ -188,8 +186,7 @@ class QuitTest(DesktopCase):
 
     def test_serve_mode_has_no_quit_affordance(self):
         """`nt serve` 还是靠 Ctrl + C：页面上没有按钮，这条路由也不认。"""
-        base = Path(tempfile.mkdtemp(prefix="nt-web-"))
-        self.addCleanup(shutil.rmtree, base, True)
+        base = temp_dir(self, "nt-web-")
         server, thread = start_server(workbench.serve(base, 0))
         self.addCleanup(stop_server, server, thread)
         url = f"http://127.0.0.1:{server.server_address[1]}"
@@ -238,8 +235,7 @@ class FfmpegNoticeTest(DesktopCase):
 
 class FfmpegDiscoveryTest(unittest.TestCase):
     def setUp(self) -> None:
-        self.tmp = Path(tempfile.mkdtemp(prefix="nt-desk-"))
-        self.addCleanup(shutil.rmtree, self.tmp, True)
+        self.tmp = temp_dir(self, "nt-desk-")
         self.addCleanup(tools.set_search_dir, tools._search_dir)
 
     def test_tools_dir_beside_the_data_counts(self):

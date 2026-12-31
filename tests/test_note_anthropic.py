@@ -5,16 +5,14 @@ from __future__ import annotations
 import io
 import json
 import os
-import shutil
-import tempfile
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
 from http.server import BaseHTTPRequestHandler
-from pathlib import Path
 
 from note_transcription.cli import main
 from note_transcription.note import NOTE_FILE
 from note_transcription.storage import open_project
+from tests import temp_dir
 from tests.http_support import start_server, stop_server
 from tests.provider_support import isolate_providers
 
@@ -74,8 +72,7 @@ class Handler(BaseHTTPRequestHandler):
 class AnthropicNoteTest(unittest.TestCase):
     def setUp(self) -> None:
         self.fake = FakeAnthropic()
-        self.tmp = Path(tempfile.mkdtemp(prefix="nt-note-ant-"))
-        self.addCleanup(shutil.rmtree, self.tmp, True)
+        self.tmp = temp_dir(self, "nt-note-ant-")
         self.server, self.server_thread = start_server(Handler)
         self.addCleanup(stop_server, self.server, self.server_thread)
         self.server.fake = self.fake

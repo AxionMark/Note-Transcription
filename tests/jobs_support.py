@@ -2,18 +2,16 @@ from __future__ import annotations
 
 import io
 import json
-import shutil
-import tempfile
 import time
 import unittest
 import urllib.request
 from unittest import mock
 from contextlib import redirect_stderr, redirect_stdout
-from pathlib import Path
 
 from note_transcription import jobs, workbench
 from note_transcription.cli import main
 from note_transcription.storage import open_project
+from tests import temp_dir
 from tests.transcribe_support import make_video
 from tests.provider_support import isolate_providers
 from tests.http_support import fetch, start_server, stop_server
@@ -24,8 +22,7 @@ class JobTest(unittest.TestCase):
         registry = mock.patch.object(workbench, "REGISTRY", jobs.Registry())
         registry.start()
         self.addCleanup(registry.stop)
-        self.tmp = Path(tempfile.mkdtemp(prefix="nt-job-"))
-        self.addCleanup(shutil.rmtree, self.tmp, True)
+        self.tmp = temp_dir(self, "nt-job-")
         isolate_providers(self, self.tmp / "空目录")
         self.video = self.tmp / "讲座.mp4"
         make_video(self.video, loud=3, quiet=1, rounds=1)

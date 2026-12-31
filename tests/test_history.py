@@ -2,9 +2,7 @@
 
 from __future__ import annotations
 
-import shutil
 import subprocess
-import tempfile
 import unittest
 import urllib.request
 from datetime import datetime, timedelta
@@ -12,13 +10,13 @@ from pathlib import Path
 
 from note_transcription import web_notes, i18n, tools, workbench
 from note_transcription.storage import open_project
+from tests import temp_dir
 from tests.http_support import fetch, start_server, stop_server
 
 
 class HistorySidebarTest(unittest.TestCase):
     def setUp(self) -> None:
-        self.tmp = Path(tempfile.mkdtemp(prefix="nt-history-"))
-        self.addCleanup(shutil.rmtree, self.tmp, True)
+        self.tmp = temp_dir(self, "nt-history-")
         self.running = list(self.start())
         self.addCleanup(self._stop_current)
         self.base = f"http://127.0.0.1:{self.running[0].server_address[1]}"

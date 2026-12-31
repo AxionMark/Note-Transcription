@@ -3,17 +3,16 @@
 import os
 import shutil
 import subprocess
-import tempfile
 import unittest
 from pathlib import Path
+
+from tests import temp_dir
 
 
 @unittest.skipUnless(shutil.which("git"), "需要 Git 才能验证提交钩子")
 class CommitHookTest(unittest.TestCase):
     def setUp(self):
-        folder = tempfile.TemporaryDirectory()
-        self.addCleanup(folder.cleanup)
-        self.root = Path(folder.name)
+        self.root = temp_dir(self, "nt-git-")
         self.git("init", "-q")
 
     def git(self, *args, check=True):

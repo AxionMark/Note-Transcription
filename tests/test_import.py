@@ -5,12 +5,12 @@ from __future__ import annotations
 import json
 import shutil
 import subprocess
-import tempfile
 import unittest
 from pathlib import Path
 
 from note_transcription.cli import main
 from note_transcription.storage import project_id
+from tests import temp_dir
 
 
 def make_video(target: Path) -> None:
@@ -29,8 +29,7 @@ def make_video(target: Path) -> None:
 
 class ImportTest(unittest.TestCase):
     def setUp(self) -> None:
-        self.tmp = Path(tempfile.mkdtemp(prefix="nt-import-"))
-        self.addCleanup(shutil.rmtree, self.tmp, True)
+        self.tmp = temp_dir(self, "nt-import-")
         self.data_dir = self.tmp / "data"
         self.video = self.tmp / "素材.mp4"
         make_video(self.video)

@@ -1,7 +1,6 @@
 """工作台设置和翻译共用的本地测试环境。"""
 
 import json
-import tempfile
 import time
 import unittest
 import urllib.request
@@ -9,6 +8,7 @@ from http.server import BaseHTTPRequestHandler
 from pathlib import Path
 
 from note_transcription import workbench
+from tests import temp_dir
 from tests.http_support import fetch, start_server, stop_server
 from tests.provider_support import isolate_providers
 
@@ -17,10 +17,9 @@ HDRS = {"Content-Type": "application/json", "X-NT-Settings": "1"}
 
 class SettingsCase(unittest.TestCase):
     def setUp(self) -> None:
-        temp = tempfile.TemporaryDirectory(prefix="nt-settings-")
-        self.addCleanup(temp.cleanup)
-        self.data_dir = Path(temp.name) / "data"
-        self.cwd_dir = Path(temp.name) / "cwd"
+        root = temp_dir(self, "nt-settings-")
+        self.data_dir = root / "data"
+        self.cwd_dir = root / "cwd"
         self.data_dir.mkdir()
         self.cwd_dir.mkdir()
         isolate_providers(self, self.cwd_dir)

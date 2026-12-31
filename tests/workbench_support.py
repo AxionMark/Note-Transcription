@@ -1,13 +1,11 @@
 from __future__ import annotations
 
-import shutil
-import tempfile
 import unittest
 import urllib.request
-from pathlib import Path
 
 from note_transcription import workbench
 from note_transcription.storage import Project
+from tests import temp_dir
 from tests.provider_support import isolate_providers
 from tests.http_support import fetch, start_server, stop_server
 
@@ -24,8 +22,7 @@ NOTE = """Kmi 发布了 3.2flash 模型。
 
 class WorkbenchTest(unittest.TestCase):
     def setUp(self) -> None:
-        self.tmp = Path(tempfile.mkdtemp(prefix="nt-web-"))
-        self.addCleanup(shutil.rmtree, self.tmp, True)
+        self.tmp = temp_dir(self, "nt-web-")
         isolate_providers(self, self.tmp / "空目录")
         self.project = Project(self.tmp / "videos" / PROJECT)
         self.video = self.tmp / "讲座.mp4"

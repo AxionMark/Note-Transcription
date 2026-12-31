@@ -6,13 +6,13 @@ import io
 import json
 import os
 import shutil
-import tempfile
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 from unittest import mock
 
 from note_transcription.cli import main
+from tests import temp_dir
 from tests.provider_support import isolate_providers
 
 
@@ -26,8 +26,7 @@ def run_doctor(data_dir: Path) -> tuple[int, str]:
 
 class DoctorTest(unittest.TestCase):
     def setUp(self) -> None:
-        self.tmp = Path(tempfile.mkdtemp(prefix="nt-doctor-"))
-        self.addCleanup(shutil.rmtree, self.tmp, True)
+        self.tmp = temp_dir(self, "nt-doctor-")
         isolate_providers(self, self.tmp / "空目录")
 
     def test_ready_machine_passes(self):
