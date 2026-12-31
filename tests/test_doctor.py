@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import io
 import json
+import os
 import shutil
 import tempfile
 import unittest
@@ -12,6 +13,7 @@ from pathlib import Path
 from unittest import mock
 
 from note_transcription.cli import main
+from tests.provider_support import isolate_providers
 
 
 def run_doctor(data_dir: Path) -> tuple[int, str]:
@@ -26,17 +28,7 @@ class DoctorTest(unittest.TestCase):
     def setUp(self) -> None:
         self.tmp = Path(tempfile.mkdtemp(prefix="nt-doctor-"))
         self.addCleanup(shutil.rmtree, self.tmp, True)
-        import os
-
-        for name in ("NT_ASR_API_KEY", "SILICONFLOW_API_KEY", "NT_ASR_BASE_URL", "NT_ASR_MODEL"):
-            os.environ.pop(name, None)
-        self.environ = mock.patch.dict("os.environ", {}, clear=False)
-        self.environ.start()
-        self.addCleanup(self.environ.stop)
-        # 不把开发机仓库里的 .env 卷进用例。
-        cwd = mock.patch("note_transcription.config.Path.cwd", return_value=self.tmp / "空目录")
-        cwd.start()
-        self.addCleanup(cwd.stop)
+        isolate_providers(self, self.tmp / "空目录")
 
     def test_ready_machine_passes(self):
         if shutil.which("ffmpeg") is None:
@@ -65,8 +57,6 @@ class DoctorTest(unittest.TestCase):
         self.assertIn(secret[-4:], text)
 
     def test_key_from_environment_variable(self):
-        import os
-
         os.environ["SILICONFLOW_API_KEY"] = "另一个本地测试假密钥-9999"
         code, text = run_doctor(self.tmp)
         self.assertEqual(code, 0)
@@ -91,8 +81,6 @@ class DoctorTest(unittest.TestCase):
         self.assertNotIn("api.siliconflow.cn", text)
 
     def test_invalid_base_url_only_blocks_transcribe(self):
-        import os
-
         os.environ["NT_ASR_BASE_URL"] = "api.example.com/v1"
         code, text = run_doctor(self.tmp)
         self.assertEqual(code, 0)

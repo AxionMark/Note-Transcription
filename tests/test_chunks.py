@@ -85,25 +85,25 @@ class ChunkUploadTest(TranscribeCase):
             {"word": "部署", "start": 4.0, "end": 4.7},
         ]
         path = open_project(video, self.tmp).root / "transcript.json"
-        with mock.patch.dict(os.environ, {"NT_ASR_WORD_TIMESTAMPS": "1"}):
-            code, text = self.cli("transcribe", str(video))
-            self.assertEqual(code, 0, text)
-            transcript = json.loads(path.read_text(encoding="utf-8"))
-            self.assertEqual(transcript["schema_version"], 3)
-            self.assertGreater(len(transcript["segments"]), 1)
-            for seg in transcript["segments"]:
-                self.assertEqual(seg["text"], self.fake.reply)
-                self.assertEqual(seg["sentences"][0]["start"], round(seg["start"] + 0.4, 3))
-                self.assertEqual(seg["sentences"][1]["words"][-1],
-                                 {"text": "部署", "start": round(seg["start"] + 4.0, 3), "end": round(seg["start"] + 4.7, 3)})
-            sent = len(self.fake.requests)
-            self.assertTrue(all(r["response_format"] == "verbose_json" and r["granularity"] == "word" for r in self.fake.requests))
-            code, text = self.cli("transcribe", str(video))
-            self.assertEqual(code, 0, text)
-            self.assertEqual(len(self.fake.requests), sent, "重开不应重新上传已缓存的词级结果")
-            self.assertEqual(json.loads(path.read_text(encoding="utf-8"))["segments"], transcript["segments"])
-        with mock.patch.dict(os.environ, {"NT_ASR_WORD_TIMESTAMPS": "0"}):
-            code, text = self.cli("transcribe", str(video))
+        os.environ["NT_ASR_WORD_TIMESTAMPS"] = "1"
+        code, text = self.cli("transcribe", str(video))
+        self.assertEqual(code, 0, text)
+        transcript = json.loads(path.read_text(encoding="utf-8"))
+        self.assertEqual(transcript["schema_version"], 3)
+        self.assertGreater(len(transcript["segments"]), 1)
+        for seg in transcript["segments"]:
+            self.assertEqual(seg["text"], self.fake.reply)
+            self.assertEqual(seg["sentences"][0]["start"], round(seg["start"] + 0.4, 3))
+            self.assertEqual(seg["sentences"][1]["words"][-1],
+                             {"text": "部署", "start": round(seg["start"] + 4.0, 3), "end": round(seg["start"] + 4.7, 3)})
+        sent = len(self.fake.requests)
+        self.assertTrue(all(r["response_format"] == "verbose_json" and r["granularity"] == "word" for r in self.fake.requests))
+        code, text = self.cli("transcribe", str(video))
+        self.assertEqual(code, 0, text)
+        self.assertEqual(len(self.fake.requests), sent, "重开不应重新上传已缓存的词级结果")
+        self.assertEqual(json.loads(path.read_text(encoding="utf-8"))["segments"], transcript["segments"])
+        os.environ["NT_ASR_WORD_TIMESTAMPS"] = "0"
+        code, text = self.cli("transcribe", str(video))
         self.assertEqual(code, 0, text)
         self.assertEqual(json.loads(path.read_text(encoding="utf-8"))["schema_version"], 2)
         self.assertEqual(len(self.fake.requests), sent * 2)
@@ -116,16 +116,16 @@ class ChunkUploadTest(TranscribeCase):
                    [{"word": "先看选型", "start": 0, "end": 99}],
                    [{"word": "先看选型", "start": float("nan"), "end": 2}],
                    [{"word": "先看", "start": 0, "end": 1}]]
-        with mock.patch.dict(os.environ, {"NT_ASR_WORD_TIMESTAMPS": "1"}):
-            for words in invalid:
-                with self.subTest(words=words):
-                    self.fake.words = words
-                    code, text = self.cli("transcribe", str(video), "--force")
-                    self.assertEqual(code, 0, text)
-                    result = json.loads((open_project(video, self.tmp).root / "transcript.json").read_text(encoding="utf-8"))
-                    self.assertEqual(result["schema_version"], 2)
-                    self.assertEqual(result["segments"][0]["text"], self.fake.reply)
-                    self.assertNotIn("words", result["segments"][0]["sentences"][0])
+        os.environ["NT_ASR_WORD_TIMESTAMPS"] = "1"
+        for words in invalid:
+            with self.subTest(words=words):
+                self.fake.words = words
+                code, text = self.cli("transcribe", str(video), "--force")
+                self.assertEqual(code, 0, text)
+                result = json.loads((open_project(video, self.tmp).root / "transcript.json").read_text(encoding="utf-8"))
+                self.assertEqual(result["schema_version"], 2)
+                self.assertEqual(result["segments"][0]["text"], self.fake.reply)
+                self.assertNotIn("words", result["segments"][0]["sentences"][0])
 
     def test_chunk_seek_lands_at_the_right_time(self):
         # 前 10 秒有声、后 10 秒静音，取错位置的话时间戳会整体偏移。

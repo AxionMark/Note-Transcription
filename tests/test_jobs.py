@@ -73,12 +73,9 @@ class RunRouteTest(JobTest):
 
     def test_key_never_shows_up_in_a_job_log(self):
         pid = self.project.root.name
-        with mock.patch.dict(
-            os.environ,
-            {"NT_ASR_API_KEY": TEST_KEY, "NT_ASR_BASE_URL": "http://127.0.0.1:9/v1"},
-        ):
-            self.wait(self.job(self.post(pid, {"step": "prepare"})[1]))
-            snap = self.wait(self.job(self.post(pid, {"step": "transcribe"})[1]))
+        os.environ.update(NT_ASR_API_KEY=TEST_KEY, NT_ASR_BASE_URL="http://127.0.0.1:9/v1")
+        self.wait(self.job(self.post(pid, {"step": "prepare"})[1]))
+        snap = self.wait(self.job(self.post(pid, {"step": "transcribe"})[1]))
         self.assertEqual(snap["status"], "failed", snap["log"])
         joined = " ".join(snap["log"]) + snap["detail"]
         self.assertIn("末 4 位", joined)

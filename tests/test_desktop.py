@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import json
+import os
 import shutil
 import socket
 import tempfile
@@ -305,7 +306,7 @@ class SharedDataDirTest(DesktopCase):
 
     def test_data_dir_env_var_moves_the_whole_desktop(self):
         base = self.tmp / "elsewhere"
-        with mock.patch.dict("os.environ", {storage.DATA_DIR_ENV: str(base)}):
+        with mock.patch.object(os, "environ", {**os.environ, storage.DATA_DIR_ENV: str(base)}):
             session = desktop.start(None, port=0, open_browser=False)
         thread = threading.Thread(target=session.server.serve_forever, daemon=True)
         thread.start()

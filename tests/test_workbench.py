@@ -4,9 +4,9 @@ from __future__ import annotations
 
 import json
 import socket
-from pathlib import Path
 import unittest
 import urllib.request
+from pathlib import Path
 
 from note_transcription import web_notes, i18n, workbench
 from tests.http_support import start_server, stop_server
