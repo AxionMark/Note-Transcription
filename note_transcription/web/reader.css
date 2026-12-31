@@ -860,3 +860,19 @@ button.cc-save-default:hover { border-color: var(--link); color: var(--link); }
   cursor: pointer;
 }
 .index-choose-btn:hover { filter: brightness(0.96); }
+
+#up .import-error-lead { margin: 6px 0 4px; font-weight: 600; }
+#up .import-error-hint { margin: 0 0 8px; color: var(--ink); font-weight: 400; }
+.import-error-details { font-size: 12px; }
+.import-error-details summary { cursor: pointer; color: var(--link); }
+.import-error-details pre {
+  max-height: 180px;
+  overflow: auto;
+  margin: 6px 0 0;
+  padding: 8px;
+  border-radius: 6px;
+  background: #fff5f5;
+  white-space: pre-wrap;
+  word-break: break-all;
+  user-select: text;
+}

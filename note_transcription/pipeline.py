@@ -27,7 +27,11 @@ NOTE_BACKUP = "note.prev.md"
 
 
 class UserError(Exception):
-    """用户可以自己修正的错误。"""
+    """用户可以自己修正的错误。kind 用于界面区分可解释的特定失败（如视频不可读）。"""
+
+    def __init__(self, message: str, kind: str = "") -> None:
+        super().__init__(message)
+        self.kind = kind
 
 
 Reporter = Callable[[str], None]
@@ -147,7 +151,7 @@ def _import(video_path: Path, base_dir: Path, report: Reporter, lang: str) -> No
     try:
         info = probe(video_path, lang=lang)
     except ProbeError as exc:
-        raise UserError(str(exc)) from exc
+        raise UserError(str(exc), kind="unreadable_video") from exc
 
     project: Project = open_project(video_path, base_dir)
     existing = project.read_source()
@@ -201,7 +205,7 @@ def _prepare(video_path: Path, base_dir: Path, report: Reporter, force: bool, la
     try:
         info = probe(video_path, lang=lang)
     except ProbeError as exc:
-        raise UserError(str(exc)) from exc
+        raise UserError(str(exc), kind="unreadable_video") from exc
 
     report(t("pl.preparing", lang, name=video_path.name))
     try:

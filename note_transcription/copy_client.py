@@ -67,6 +67,12 @@ COPY: dict[str, tuple[str, str]] = {
     "js.importing": ("正在导入 {name}，接着转码…", "Importing {name}, then transcoding…"),
     "js.opening": ("好了，正在打开笔记页…", "Done — opening the note…"),
     "js.import_failed": ("导入或转码失败了。", "Importing or transcoding failed."),
+    "js.import_unreadable_lead": ("无法读取视频「{name}」。", "Could not read video “{name}”."),
+    "js.import_unreadable_hint": (
+        "文件可能已损坏、不完整，或容器格式不受支持。请先在本地播放器中确认它能正常播放，或点击「重新选择」换一个视频文件。",
+        "The file may be corrupted, incomplete, or in an unsupported format. Check that it plays normally in a local player first, or click “Choose another file” to pick a different video.",
+    ),
+    "js.import_error_details": ("查看原始诊断详情", "View raw diagnostic details"),
     "js.uploading_indeterminate": ("正在上传文件…", "Uploading file…"),
     "js.stage_with_detail": ("{stage}：{detail}", "{stage}: {detail}"),
     "js.import_failed_at": ("「{stage}」失败：{detail}", "Failed at “{stage}”: {detail}"),

@@ -210,7 +210,7 @@ function showImportProgress(stageName, pct) {
   }
 }
 
-function failImport(message, failedStage) {
+function failImport(message, failedStage, extra = null) {
   importBusy = false;
   if (importProgress) importProgress.hidden = false;
   if (importMeter) importMeter.hidden = true;
@@ -219,7 +219,8 @@ function failImport(message, failedStage) {
     li.classList.remove("on");
     if (li.dataset.stage === failedStage) li.classList.add("failed");
   });
-  say(message, true);
+  if (extra?.kind === "unreadable_video" && up) renderUnreadableImportError(up, extra.name || "", extra.raw || "");
+  else say(message, true);
 }
 
 if (importRetry) {
@@ -337,6 +338,9 @@ async function watch(data, session) {
     if (snap.status === "failed") {
       if (session !== importSession || !importer.open) return;
       const failedStage = snap.current_step === "prepare" ? "prepare" : "import";
+      if (snap.error_kind === "unreadable_video") {
+        return failImport("", failedStage, { kind: "unreadable_video", name: data.name, raw: (snap.log || []).join("\n") });
+      }
       return failImport(t("js.import_failed_at", {
         stage: stageLabel(failedStage),
         detail: snap.detail || t("js.import_failed"),

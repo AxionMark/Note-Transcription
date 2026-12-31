@@ -36,6 +36,7 @@ class Job:
     lang: str = DEFAULT
     force: bool = False
     current_step: str = ""
+    error_kind: str = ""
 
     def __post_init__(self) -> None:
         if isinstance(self.steps, str):
@@ -67,6 +68,7 @@ class Job:
             "log": self.lines[-14:],
             "force": self.force,
             "current_step": self.current_step,
+            "error_kind": self.error_kind,
         }
 
 
@@ -115,6 +117,7 @@ class Registry:
                 job.exit_code = 0
                 job.stage = t("job.done", job.lang)
             except pipeline.UserError as exc:
+                job.error_kind = exc.kind
                 job.report(t("job.error_prefix", job.lang, text=exc))
                 job.exit_code = 2
                 job.stage = t("job.failed", job.lang)
