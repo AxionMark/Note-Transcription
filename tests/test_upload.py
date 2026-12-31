@@ -25,7 +25,10 @@ class UploadTest(JobTest):
             method="POST",
         )
         status, _, data = fetch(request, timeout=60)
-        return status, data.decode("utf-8")
+        text = data.decode("utf-8")
+        if status == 200:
+            self.addCleanup(self.wait, self.job(text))
+        return status, text
 
     def uploads(self) -> list[Path]:
         folder = self.tmp / UPLOAD_SUBDIR
