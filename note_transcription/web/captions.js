@@ -54,19 +54,35 @@ function syncCcAvailability() {
   if (!ccOriginal) return;
   const has = units.length > 0;
   ccOriginal.disabled = !has;
+  if (ccBilingual) ccBilingual.disabled = !has; // 工单 #41：转写完成 shape() 后立即放开双语入口
   if (ccNoTranscript) ccNoTranscript.hidden = has;
   if (!has && originalCaptionOn) {
     originalCaptionOn = false;
     ccOriginal.checked = false;
     ccButton?.classList.remove("cc-on");
   }
+  if (!has && bilingualCaptionOn) {
+    bilingualCaptionOn = false;
+    if (ccBilingual) ccBilingual.checked = false;
+  }
   renderOriginalSubtitle();
 }
 
+let captionTickActive = false;
+
 function captionTick() {
-  if (!originalCaptionOn || !clip) return;
+  if ((!originalCaptionOn && !bilingualCaptionOn) || !clip) {
+    captionTickActive = false;
+    return;
+  }
   renderOriginalSubtitle();
   requestAnimationFrame(captionTick); // 开关开着就持续跟帧，保证句间空白与结束边界不残留上一句
+}
+
+function startCaptionTick() {
+  if (captionTickActive || !clip) return;
+  captionTickActive = true;
+  requestAnimationFrame(captionTick);
 }
 
 function setOriginalCaption(on) {
@@ -74,7 +90,7 @@ function setOriginalCaption(on) {
   if (ccOriginal) ccOriginal.checked = originalCaptionOn;
   ccButton?.classList.toggle("cc-on", originalCaptionOn);
   renderOriginalSubtitle();
-  if (originalCaptionOn) requestAnimationFrame(captionTick);
+  if (originalCaptionOn) startCaptionTick();
 }
 
 function setCcMenu(open, moveFocus = true) {
@@ -180,6 +196,7 @@ if (ccButton && ccMenu) {
     if (ccTransRetry) ccTransRetry.hidden = true;
     showStatus(t("js.trans_ready"));
     renderOriginalSubtitle();
+    startCaptionTick();
   }
 
   async function openConfirmOrFail(lang) {
@@ -238,6 +255,7 @@ if (ccButton && ccMenu) {
       if (ccTransRetry) ccTransRetry.hidden = true;
       showStatus(t("js.trans_cached"));
       renderOriginalSubtitle();
+      startCaptionTick();
       return;
     }
     ccBilingual.checked = false;
