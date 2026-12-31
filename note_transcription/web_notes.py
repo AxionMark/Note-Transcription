@@ -94,13 +94,11 @@ def api_payload(project: Project, lang: str = i18n.DEFAULT) -> dict:
     }
 
 
-def summarize(project: Project, lang: str = i18n.DEFAULT) -> dict:
-    record = project.read_source() or {}
+def _project_info(project: Project, record: dict, note_text: str, lang: str) -> dict:
     media = record.get("media") or {}
     source = record.get("source") or {}
     artifacts = record.get("artifacts") or {}
     seconds = media.get("duration_seconds")
-    note_text = read_note(project)
     return {
         "id": project.root.name,
         "name": source.get("file_name") or project.root.name,
@@ -108,11 +106,19 @@ def summarize(project: Project, lang: str = i18n.DEFAULT) -> dict:
         "duration_text": clock_text(seconds, lang),
         "seconds": seconds,
         "has_playback": (project.root / "playback.mp4").is_file(),
+        "has_note": bool(note_text),
+        "stage": stage(artifacts, bool(note_text), lang),
+    }
+
+
+def summarize(project: Project, lang: str = i18n.DEFAULT) -> dict:
+    note_text = read_note(project)
+    return {
+        **_project_info(project, project.read_source() or {}, note_text, lang),
         "has_transcript": (project.root / TRANSCRIPT_FILE).is_file(),
         "note_html": markdown_html(note_text) if note_text else "",
         "note_source": note_text,
         "note_version": note_version(note_text),
-        "stage": stage(artifacts, bool(note_text), lang),
     }
 
 
@@ -239,35 +245,40 @@ def history_group_label(dt: datetime, lang: str) -> tuple:
     return (("month", dt.year, dt.month), label)
 
 
-def sidebar_history_html(base_dir: Path, current_pid: str | None, lang: str) -> str:
+def history_entries(base_dir: Path, lang: str) -> list[dict]:
     entries = []
     for project in list_projects(base_dir):
         record = project.read_source()
         if record is None:
             continue
-        dt = project_local_dt(project, record)
-        file_name = (record.get("source") or {}).get("file_name") or project.root.name
-        title = note_title(read_note(project)) or file_name
-        entries.append((dt, project, title, file_name))
-    entries.sort(key=lambda item: item[0], reverse=True)
+        entries.append({
+            **_project_info(project, record, read_note(project), lang),
+            "created": project_local_dt(project, record),
+            "modified": project.root.stat().st_mtime,
+        })
+    return sorted(entries, key=lambda item: item["created"], reverse=True)
+
+
+def sidebar_history_html(entries: list[dict], current_pid: str | None, lang: str) -> str:
     if not entries:
         return f'<p class="history-none">{escape(_copy("sidebar.empty", lang))}</p>'
 
     groups: dict[tuple, tuple[str, list[str]]] = {}
-    for dt, project, title, file_name in entries:
-        pid = project.root.name
-        key, label = history_group_label(dt, lang)
+    for item in entries:
+        pid = item["id"]
+        file_name = item["name"]
+        title = item["title"] or file_name
+        key, label = history_group_label(item["created"], lang)
         selected = pid == current_pid
-        has_playback = (project.root / "playback.mp4").is_file()
         fallback = '<span class="thumb-fallback" aria-hidden="true">▶</span>'
-        img = f'<img src="/thumb/{pid}" alt="" loading="lazy">' if has_playback else ""
+        img = f'<img src="/thumb/{pid}" alt="" loading="lazy">' if item["has_playback"] else ""
         cls = "history-item selected" if selected else "history-item"
         current = ' aria-current="page"' if selected else ""
         search_key = f"{title} {file_name}".lower()
         link = (
             f'<a class="{cls}" href="/p/{pid}"{current} data-search="{escape(search_key)}" title="{escape(title)}">'
             f'<span class="history-thumb">{fallback}{img}</span>'
-            f'<span class="history-meta"><b>{escape(title)}</b><small>{escape(clock_text((record.get("media") or {}).get("duration_seconds"), lang))}</small></span>'
+            f'<span class="history-meta"><b>{escape(title)}</b><small>{escape(item["duration_text"])}</small></span>'
             "</a>"
         )
         groups.setdefault(key, (label, []))[1].append(link)

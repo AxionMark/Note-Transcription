@@ -2,6 +2,9 @@ COPY: dict[str, tuple[str, str]] = {
     # ------------------------------------------------------------ 首页
     "index.title": ("我的笔记", "My notes"),
     "index.search": ("搜索历史笔记", "Search notes"),
+    "index.imported": ("导入于 {date}", "Imported on {date}"),
+    "index.no_recent": ("还没有打开记录。", "No recently opened videos."),
+    "index.no_videos": ("还没有导入视频。", "No videos imported yet."),
     "index.empty": (
         "还没有笔记。把视频拖进上面的框，或点「选择文件」。",
         "No notes yet. Drop a video into the box above, or choose a file.",
@@ -181,7 +184,6 @@ COPY: dict[str, tuple[str, str]] = {
     # 切换按钮永远显示另一种语言的名字，这是惯例，也让用户切得回来。
     "lang.link": ("English", "中文"),
     # ------------------------------------------------------------ 工作台错误
-    "title.index": ("帧记 · 我的笔记", "帧记 · My notes"),
     "err.route": ("没有这个地址。", "No such address."),
     "err.static": ("没有这个静态文件。", "No such static file."),
     "err.no_source_path": (

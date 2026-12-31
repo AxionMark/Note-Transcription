@@ -82,7 +82,6 @@ class CopyTableTest(unittest.TestCase):
 
     def test_brand_stays_frame_note(self):
         self.assertEqual(i18n.BRAND, "帧记")
-        self.assertIn("帧记", i18n.t("title.index", "en"))
         self.assertIn("帧记", i18n.t("probe.no_video", "en", name="a.mp4"))
 
 
@@ -124,7 +123,7 @@ class WorkbenchLanguageTest(WorkbenchTest):
         self.assertIn('lang="zh-CN"', self.text("/"))
         en = self.text("/", "en")
         self.assertIn('lang="en"', en)
-        self.assertIn("My notes", en)
+        self.assertIn("<title>帧记 · My notes</title>", en)
         self.assertIn("Drop a video here", en)
         self.assertNotIn("我的笔记", en)
 
@@ -160,8 +159,9 @@ class WorkbenchLanguageTest(WorkbenchTest):
                 self.assertIn("My notes", reply.read().decode("utf-8"))
 
     def test_lang_route_returns_where_the_user_came_from(self):
-        _, headers, _ = self.lang_switch("zh", referer=self.base + f"/p/{PROJECT}")
-        self.assertEqual(headers["Location"], f"/p/{PROJECT}")
+        for path in (f"/p/{PROJECT}", "/?view=recent", "/?view=all"):
+            _, headers, _ = self.lang_switch("zh", referer=self.base + path)
+            self.assertEqual(headers["Location"], path)
 
     def test_lang_route_only_bounces_to_its_own_pages(self):
         # Referer 里的路径要能回跳，但别人的地址、别的路径、反斜杠花招都不认

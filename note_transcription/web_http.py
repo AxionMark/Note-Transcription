@@ -85,10 +85,10 @@ class LocalHandler(BaseHTTPRequestHandler):
 
     def _origin_page(self) -> str:
         """切完语言回到原来那一页。Referer 只借路径，且必须是本站自己有的两种页面。"""
-        back = urllib.parse.urlparse(self.headers.get("Referer") or "").path
-        parts = [urllib.parse.unquote(part) for part in back.split("/")]
+        back = urllib.parse.urlparse(self.headers.get("Referer") or "")
+        parts = [urllib.parse.unquote(part) for part in back.path.split("/")]
         if parts == ["", ""]:
-            return "/"
+            return "/?" + back.query if back.query in ("view=all", "view=recent") else "/"
         if len(parts) == 3 and parts[1] == "p" and PROJECT_ID.match(parts[2]):
             return f"/p/{parts[2]}"
         return "/"

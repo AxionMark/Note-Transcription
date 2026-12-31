@@ -274,7 +274,8 @@
   .index h1 { font-size: 21px; }
   .list { grid-template-columns: auto 1fr; column-gap: 16px; }
   .list a { row-gap: 6px; padding: 14px 0; }
-  .list b { grid-column: 1 / -1; font-size: 15px; }
+  .list a > :first-child { grid-column: 1 / -1; }
+  .list b { font-size: 15px; }
   .list span { text-align: left; }
   .list em { justify-self: end; }
   button:not(.word), .tools-export, .header-export, .lang, .sidebar-nav a, .history-item { min-height: 44px; }

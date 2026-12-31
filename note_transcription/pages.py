@@ -7,53 +7,71 @@ from html import escape
 from pathlib import Path
 
 from . import i18n, tools, uploads
-from .storage import list_projects
 from .i18n import t as _copy
 from .settings_page import settings_view_html
-from .web_notes import recent_project_ids, sidebar_history_html, summarize
+from .web_notes import history_entries, recent_project_ids, sidebar_history_html
 
 ATTRS = {"zh": "zh-CN", "en": "en"}
 
 
 def index_html(base_dir: Path, lang: str = i18n.DEFAULT, view: str = "notes", *, desktop=None) -> str:
-    projects = sorted(list_projects(base_dir), key=lambda item: item.root.stat().st_mtime, reverse=True)
-    rank = {pid: index for index, pid in enumerate(recent_project_ids(base_dir))}
-    projects.sort(key=lambda item: (0, rank[item.root.name]) if item.root.name in rank else (1, 0))
-    if view == "recent":
-        projects = projects[:5]
+    entries = history_entries(base_dir, lang)
+    if view == "all":
+        heading = _copy("nav.videos", lang)
+        projects = entries
+    else:
+        by_id = {item["id"]: item for item in entries}
+        projects = [by_id.pop(pid) for pid in recent_project_ids(base_dir) if pid in by_id]
+        if view == "recent":
+            heading = _copy("nav.recent", lang)
+            projects = projects[:5]
+        else:
+            heading = _copy("index.title", lang)
+            projects.extend(sorted(by_id.values(), key=lambda item: item["modified"], reverse=True))
     rows = []
-    for project in projects:
-        summary = summarize(project, lang)
-        if summary is None:
-            continue
+    for summary in projects:
         keywords = f"{summary['title']} {summary['name']}".strip().lower()
-        status_class = ' class="ready"' if summary["note_source"] else ""
+        status_class = ' class="ready"' if summary["has_note"] else ""
+        name = f'<b>{escape(summary["name"])}</b>'
+        if view == "all":
+            imported = _copy("index.imported", lang, date=summary["created"].date())
+            name = f'<div>{name}<small>{imported}</small></div>'
         rows.append(
             f'<li data-name="{escape(summary["name"], quote=True)}" data-keywords="{escape(keywords, quote=True)}">'
-            f'<a href="/p/{summary["id"]}"><b>{escape(summary["name"])}</b>'
+            f'<a href="/p/{summary["id"]}">{name}'
             f'<span>{summary["duration_text"]}</span>'
             f'<em{status_class}>{escape(summary["stage"])}</em></a></li>'
         )
-    no_match = f'<p class="empty" id="index-no-match" hidden>{escape(_copy("sidebar.no_match", lang))}</p>' if rows else ""
-    body = (
-        f'<ul class="list" id="index-list">{"".join(rows)}</ul>{no_match}' 
-        if rows
-        else f'<section class="drop index-empty-drop" id="index-drop" tabindex="0" role="button" aria-label="{_copy("nav.import", lang)}">'
-        f'<b>{_copy("index.drop", lang)}</b>'
-        f'<span>{_copy("import.choose_hint", lang)}</span>'
-        f'<button type="button" class="primary index-choose-btn" data-inline-choose>{_copy("index.choose_file", lang)}</button>'
-        "</section>"
-        f'<p class="empty">{_copy("index.empty", lang)}</p>'
-    )
+    if rows:
+        body = (
+            f'<ul class="list" id="index-list">{"".join(rows)}</ul>'
+            f'<p class="empty" id="index-no-match" hidden>{escape(_copy("sidebar.no_match", lang))}</p>'
+        )
+    elif entries:
+        body = (
+            f'<p class="empty">{_copy("index.no_recent", lang)} '
+            f'<a href="/?view=all">{_copy("nav.videos", lang)}</a></p>'
+        )
+    else:
+        empty = _copy("index.empty" if view not in ("recent", "all") else "index.no_videos", lang)
+        body = (
+            f'<section class="drop index-empty-drop" id="index-drop" tabindex="0" role="button" aria-label="{_copy("nav.import", lang)}">'
+            f'<b>{_copy("index.drop", lang)}</b>'
+            f'<span>{_copy("import.choose_hint", lang)}</span>'
+            f'<button type="button" class="primary index-choose-btn" data-inline-choose>{_copy("index.choose_file", lang)}</button>'
+            "</section>"
+            f'<p class="empty">{empty}</p>'
+        )
     return shell(
-        _copy("title.index", lang),
+        f"{i18n.BRAND} · {heading}",
         f'<main class="index"><div class="index-top">'
         f'<button type="button" class="sidebar-open" aria-controls="sidebar" aria-expanded="false" aria-label="{_copy("js.sidebar_expand", lang)}">☰</button>'
-        f'<h1>{_copy("index.title", lang)}</h1>'
+        f'<h1>{heading}</h1>'
         f"{lang_link(lang)}{_desk_quit(lang, desktop)}</div>{_desk_banner(lang, desktop)}{body}</main>",
         lang,
         desktop=desktop,
         nav_view=view,
+        entries=entries,
         body_class="index-page",
         base_dir=base_dir,
     )
@@ -120,6 +138,7 @@ def shell(
     body_class: str = "",
     *,
     base_dir: Path | None = None,
+    entries: list[dict] | None = None,
     current_pid: str | None = None,
     desktop=None,
 ) -> str:
@@ -131,13 +150,15 @@ def shell(
     boot = json.dumps(data, ensure_ascii=False)
     active = {"notes": "", "recent": "", "all": ""}
     active[nav_view if nav_view in active else "notes"] = ' class="selected"'
+    if entries is None and base_dir is not None:
+        entries = history_entries(base_dir, lang)
     history = (
         '<div class="history-scroll"><nav class="history-nav" aria-label="'
         + _copy("sidebar.history_label", lang)
         + '">'
-        + sidebar_history_html(base_dir, current_pid, lang)
+        + sidebar_history_html(entries, current_pid, lang)
         + "</nav></div>"
-        if base_dir is not None
+        if entries is not None
         else ""
     )
     search = (

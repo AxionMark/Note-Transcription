@@ -1,87 +1,86 @@
 """工单 #43：最近打开按实际访问先后排列只读项目，浏览列表不改顺序，重启保持。"""
 
 import json
-import os
 import re
-import time
-from pathlib import Path
+import unittest
+import urllib.request
 
 from note_transcription import workbench
 from note_transcription.storage import open_project
 from tests import temp_dir
 from tests.http_support import fetch, start_server, stop_server
-from unittest import TestCase
 
 
-class RecentOpenTest(TestCase):
+class RecentOpenTest(unittest.TestCase):
     def setUp(self):
         self.tmp = temp_dir(self, "nt-recent-")
         self.pids = []
-        base_time = time.time() - 1000
         for i in range(7):
             src = self.tmp / f"视频{i}.mp4"
             src.write_text("x", encoding="utf-8")
             project = open_project(src, self.tmp)
-            project.root.mkdir(parents=True)
             project.write_source({
                 "schema_version": 1, "id": project.root.name,
-                "created_at": "2026-12-01T08:00:00+00:00",
+                "created_at": f"2026-12-0{i + 1}T12:00:00",
                 "source": {"path": str(src), "file_name": src.name},
-                "media": {"duration_seconds": 10.0}, "artifacts": {},
+                "media": {"duration_seconds": 10 + i}, "artifacts": {},
             })
-            stamp = base_time + i * 10
-            os.utime(project.root, (stamp, stamp))
             self.pids.append(project.root.name)
+        self.start()
+        self.addCleanup(self.stop)
+
+    def start(self):
         self.server, self.thread = start_server(workbench.serve(self.tmp, 0))
         self.base = f"http://127.0.0.1:{self.server.server_address[1]}"
-        self.addCleanup(self._stop)
 
-    def _stop(self):
+    def stop(self):
         stop_server(self.server, self.thread)
 
-    def html(self, path: str) -> str:
-        import urllib.request
-        with urllib.request.urlopen(self.base + path, timeout=10) as r:
-            return r.read().decode("utf-8")
+    def html(self, path: str, lang="zh") -> str:
+        request = urllib.request.Request(self.base + path, headers={"Cookie": f"nt-lang={lang}"})
+        status, _, body = fetch(request)
+        self.assertEqual(status, 200)
+        return body.decode()
 
-    def recent_ids(self) -> list[str]:
-        page = self.html("/?view=recent")
-        m = re.search(r'<ul class="list"[^>]*>(.*?)</ul>', page, re.S)
-        return re.findall(r'href="/p/([0-9a-f]{12})"', m.group(1)) if m else []
+    def main_content(self, view, lang="zh"):
+        return self.html(f"/?view={view}", lang).split("<main", 1)[1].split("</main>", 1)[0]
+
+    def ids(self, view="recent"):
+        return re.findall(r'href="/p/([0-9a-f]{12})"', self.main_content(view))
+
+    def test_views_have_distinct_titles_and_empty_history_points_to_all(self):
+        for lang, recent, all_videos in (("zh", "最近打开", "全部视频"), ("en", "Recently opened", "All videos")):
+            for view, title in (("recent", recent), ("all", all_videos)):
+                page = self.html(f"/?view={view}", lang)
+                self.assertIn(f"<h1>{title}</h1>", page)
+                self.assertIn(f"<title>帧记 · {title}</title>", page)
+            main = self.main_content("recent", lang)
+            self.assertIn(f'<a href="/?view=all">{all_videos}</a>', main)
+        self.assertEqual(self.ids(), [])
+        self.html(f"/p/{self.pids[0]}")
+        self.assertEqual(self.ids(), self.pids[:1])
+        self.assertEqual(self.ids("all"), self.pids[::-1])
+        self.assertIn("导入于 2026-12-07", self.main_content("all"))
+        self.assertIn("Imported on 2026-12-07", self.main_content("all", "en"))
 
     def test_readonly_open_moves_to_top_capped_at_five_without_duplicates(self):
-        before = self.recent_ids()
-        self.assertEqual(len(before), 5)
-
-        # 仅浏览首页与全部视频不改变最近顺序
+        for pid in self.pids + self.pids[:1]:
+            self.html(f"/p/{pid}")
+        expected = [self.pids[i] for i in (0, 6, 5, 4, 3)]
+        self.assertEqual(self.ids(), expected)
         self.html("/")
-        self.html("/?view=all")
-        self.assertEqual(self.recent_ids(), before)
+        self.assertEqual(self.ids("all"), self.pids[::-1])
+        self.assertEqual(self.ids(), expected)
+        self.stop()
+        self.start()
+        self.assertEqual(self.ids(), expected)
 
-        target = [p for p in self.pids if p not in before][0]
-        self.html(f"/p/{target}")  # 只读打开，不修改
-        after = self.recent_ids()
-        self.assertEqual(after[0], target)
-        self.assertEqual(len(after), 5)
-        self.assertEqual(len(set(after)), len(after))
-        self.assertIn(target, after)
-        self.assertTrue(before[0] in after)
+    def test_recent_skips_missing_and_duplicate_records_before_limiting(self):
+        ids = ["ffffffffffff", self.pids[0], *self.pids]
+        (self.tmp / "recent.json").write_text(json.dumps(ids), encoding="utf-8")
+        self.assertEqual(self.ids(), self.pids[:5])
 
-        # 连续重开不同项目再回到同一项目：顺序正确且无重复
-        other = [p for p in self.pids if p != target][0]
-        self.html(f"/p/{other}")
-        self.html(f"/p/{target}")
-        order2 = self.recent_ids()
-        self.assertEqual(order2[:2], [target, other])
-        self.assertEqual(len(set(order2)), len(order2))
-
-        # 全部视频仍能访问完整 7 个项目
-        all_page = self.html("/?view=all")
-        for pid in self.pids:
-            self.assertIn(f'href="/p/{pid}"', all_page)
-
-        # 重启服务后顺序不变
-        self._stop()
-        self.server, self.thread = start_server(workbench.serve(self.tmp, 0))
-        self.base = f"http://127.0.0.1:{self.server.server_address[1]}"
-        self.assertEqual(self.recent_ids(), order2)
+    def test_sidebar_duration_belongs_to_its_video(self):
+        page = self.html("/?view=all")
+        for i in range(7):
+            self.assertIn(f"<b>视频{i}.mp4</b><small>00:{10 + i}</small>", page)
