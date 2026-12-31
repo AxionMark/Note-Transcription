@@ -165,3 +165,31 @@ class PageTest(NoteEditTest):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class EmptyGuidanceReadOnlyTest(NoteEditTest):
+    def test_untranscribed_project_marks_note_absent_and_renders_no_tools(self):
+        (self.project.root / NOTE_FILE).unlink()
+        page = self.request(f"/p/{self.pid}")[1]
+        self.assertIn('data-note-exists="0"', page)
+        self.assertIn('class="empty"', page)
+        self.assertNotIn('id="edit"', page)
+        self.assertNotIn('tools-export', page)
+        self.project.write_json("transcript.json", {"schema_version": 1, "segments": [{"index": 1, "start": 0, "end": 5, "text": "原句"}]})
+        page_tr = self.request(f"/p/{self.pid}")[1]
+        self.assertIn('data-note-exists="0"', page_tr)
+        self.assertIn(i18n_empty_note(self), page_tr)
+        self.assertNotIn('id="edit"', page_tr)
+
+    def test_emptied_note_keeps_editor_tools_without_guidance_text(self):
+        self.project.write_text(NOTE_FILE, "")
+        page = self.request(f"/p/{self.pid}")[1]
+        self.assertIn('data-note-exists="1"', page)
+        self.assertIn('id="edit"', page)
+        self.assertIn('<div id="view"><p><br></p></div>', page)
+        self.assertNotIn("project.empty_note", page)
+
+
+def i18n_empty_note(case):
+    from note_transcription.i18n import t
+    return t("project.empty_note", "zh").split("<code>")[0]

@@ -153,7 +153,7 @@ function isEditing() {
 function setEditing(on) {
   const enabled = Boolean(on);
   if (!view) return;
-  if (enabled && editingNote) return;
+  if (enabled && (editingNote || view.closest(".note")?.dataset.noteExists !== "1")) return;
   const scrollTop = view.scrollTop;
   if (enabled) {
     editingNote = true;
@@ -183,13 +183,13 @@ function setEditing(on) {
     draftBaseline = view.innerHTML;
     if (noteOutlineOpen()) renderOutlineItems();
   }
-  saveButton.hidden = !enabled;
-  tip.hidden = !enabled;
+  if (saveButton) saveButton.hidden = !enabled;
+  if (tip) tip.hidden = !enabled;
   if (!enabled) hideFormatBar();
   else updateFormatBar();
   if (!enabled && saveStatus) saveStatus.hidden = true;
   if (!enabled && saveRetryButton) saveRetryButton.hidden = true;
-  editButton.textContent = t(enabled ? "js.edit_close" : "js.edit_open");
+  if (editButton) editButton.textContent = t(enabled ? "js.edit_close" : "js.edit_open");
 }
 
 if (editButton) {
@@ -210,6 +210,7 @@ if (view) {
   // mousedown 阶段开启 contenteditable 且不 preventDefault：浏览器原生在点击的文字落点放光标
   view.addEventListener("mousedown", (event) => {
     if (editingNote || event.button !== 0 || event.target.closest("a.stamp")) return;
+    if (view.closest(".note")?.dataset.noteExists !== "1") return;
     setEditing(true);
   });
   view.addEventListener("paste", (event) => {

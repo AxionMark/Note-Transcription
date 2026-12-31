@@ -22,14 +22,16 @@ def page_html(project: Project, lang: str, *, last: jobs.Job | None, desktop) ->
         f'<a class="header-export" href="/export/{summary["id"]}" data-filename="{export_name}">{_copy("tools.export", lang)}</a>'
         if summary["note_source"] else ""
     )
+    note_exists = (project.root / NOTE_FILE).is_file()
     note = ""
     if summary["note_html"]:
         note = summary["note_html"]
+    elif note_exists:
+        note = "<p><br></p>"
     elif summary["has_transcript"]:
         note = f'<p class="empty">{_copy("project.empty_note", lang)}</p>'
     else:
         note = f'<p class="empty">{_copy("project.empty_transcript", lang)}</p>'
-    note_exists = (project.root / NOTE_FILE).is_file()
     conflict_bar = (
         f'<div id="conflict-bar" class="conflict-bar" role="status" hidden>'
         f'<p class="conflict-text"><strong>{_copy("conflict.title", lang)}</strong>'
@@ -125,7 +127,7 @@ def page_html(project: Project, lang: str, *, last: jobs.Job | None, desktop) ->
         )
     else:
         video = f'<p class="empty">{_copy("project.empty_playback", lang)}</p>'
-    if summary["note_source"]:
+    if note_exists:
         tools = (
             '<div class="tools">'
             f'<button id="edit">{_copy("tools.edit", lang)}</button>'
@@ -174,7 +176,7 @@ def page_html(project: Project, lang: str, *, last: jobs.Job | None, desktop) ->
         '<ol id="lines"></ol>'
         f'<p class="hint transcript-empty" id="transcript-empty" hidden>{_copy("project.no_transcript_match", lang)}</p>'
         "</details>"
-        f'</section><section class="note" data-note-version="{summary["note_version"]}"><p id="note-error" class="note-error" role="alert" hidden></p>{conflict_bar}{tools}'
+        f'</section><section class="note" data-note-version="{summary["note_version"]}" data-note-exists="{1 if note_exists else 0}"><p id="note-error" class="note-error" role="alert" hidden></p>{conflict_bar}{tools}'
         f'<div class="note-tabs" role="tablist" aria-label="{_copy("note_tabs.label", lang)}">'
         f'<button type="button" class="note-tab" id="tab-note" role="tab" aria-selected="true" aria-controls="view">{_copy("note_tabs.note", lang)}</button>'
         f'<button type="button" class="note-tab" id="tab-outline" role="tab" aria-selected="false" aria-controls="outline-panel">{_copy("note_tabs.outline", lang)}</button>'
