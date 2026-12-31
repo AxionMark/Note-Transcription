@@ -23,4 +23,14 @@ jobs:
           if (!(Get-Command ffmpeg -ErrorAction SilentlyContinue)) {
             choco install ffmpeg --yes --no-progress
           }
-      - run: python -m unittest discover -s tests -v
+      - name: Run unit tests
+        run: |
+          python -m unittest discover -s tests -v 2>&1 | Tee-Object -FilePath tests.log
+          if ($LASTEXITCODE) {
+            Select-String -Path tests.log -Pattern '^(FAIL|ERROR|\w+Error|\w+Exception): ' -CaseSensitive |
+              Select-Object -First 10 | ForEach-Object {
+                $line = $_.Line.Substring(0, [Math]::Min(800, $_.Line.Length))
+                Write-Output "::error title=unittest::$($line.Replace('%', '%25'))"
+              }
+            exit 1
+          }
