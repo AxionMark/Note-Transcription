@@ -144,6 +144,8 @@ NT_ASR_MODEL=FunAudioLLM/SenseVoiceSmall
 
 ## 开发
 
+首次克隆后，在仓库根目录执行 `git config --local core.hooksPath .githooks` 启用本地提交检查。
+
 ```bash
 python -m unittest discover -s tests -v
 ```
