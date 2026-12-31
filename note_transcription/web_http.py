@@ -12,6 +12,7 @@ from http.server import BaseHTTPRequestHandler
 from pathlib import Path
 
 from . import i18n, tools
+from .brand import APP_ICON
 from .storage import VIDEO_SUBDIR, Project
 
 PROJECT_ID = re.compile(r"^[0-9a-f]{12}$")
@@ -99,6 +100,8 @@ class LocalHandler(BaseHTTPRequestHandler):
         return project if project.source_file.is_file() else None
 
     def _static(self, name: str) -> None:
+        if name == "app.svg":
+            return self._send(200, "image/svg+xml", APP_ICON.encode(), extra={"Cache-Control": "no-store"})
         if name not in STATIC:
             return self._text(404, self._copy("err.static"))
         mime, parts = STATIC[name]

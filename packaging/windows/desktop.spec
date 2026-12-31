@@ -13,7 +13,7 @@ APP_NAME = "帧记"
 
 ROOT = Path(SPECPATH).parents[1]
 HERE = Path(SPECPATH)
-ICON = HERE / "帧记.ico"
+ICON = ROOT / "build" / "app.ico"
 
 a = Analysis(
     [str(HERE / "entry.py")],
@@ -42,7 +42,7 @@ exe = EXE(
     upx=False,
     # Double-clicking must not open a console; output goes to desktop.log.
     console=False,
-    icon=str(ICON) if ICON.is_file() else None,
+    icon=str(ICON),
 )
 
 coll = COLLECT(exe, a.binaries, a.datas, strip=False, upx=False, name=APP_NAME)

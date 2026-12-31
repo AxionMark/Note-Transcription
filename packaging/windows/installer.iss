@@ -15,9 +15,8 @@
   #define DistDir "..\..\build\dist\帧记"
 #endif
 
-; 许可和图标是可选材料：仓库里有 LICENSE；图标由 packaging/windows/帧记.ico 提供。
 #define LicenseFile Here + "..\..\LICENSE"
-#define IconFile Here + "帧记.ico"
+#define IconFile Here + "..\..\build\app.ico"
 
 [Setup]
 ; 这个 GUID 发出去就不能改，改了卸载程序认不出旧版本。
@@ -44,9 +43,7 @@ WizardStyle=modern
 #if FileExists(LicenseFile)
 LicenseFile={#LicenseFile}
 #endif
-#if FileExists(IconFile)
 SetupIconFile={#IconFile}
-#endif
 
 [Languages]
 ; 想要中文向导，把 Inno Setup Translations 的 ChineseSimplified.isl 放进本目录再编译；

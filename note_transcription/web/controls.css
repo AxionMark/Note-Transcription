@@ -62,7 +62,7 @@ button.danger-btn:hover { background: #931c1c; }
 }
 
 /* 图标随文字着色，切换播放或编辑文案时保留。 */
-.brand a::before, .sidebar-toggle::before, .sidebar-open::before,
+.sidebar-toggle::before, .sidebar-open::before,
 .sidebar-nav a::before, .sidebar-search::before, #source summary::before,
 :is(#play, #mute, #fullscreen, #edit, #copy, .tools-export, .header-export, #focus)::before {
   content: "";
@@ -74,7 +74,7 @@ button.danger-btn:hover { background: #931c1c; }
   mask: var(--icon) center / contain no-repeat;
 }
 
-.brand a, #source summary {
+#source summary {
   --icon: url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'><path fill='none' stroke='black' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round' d='M2 10v4m4-9v14m4-16v18m4-13v8m4-11v14m4-9v4'/></svg>");
 }
 .sidebar-toggle, .sidebar-open {
@@ -126,6 +126,11 @@ button.danger-btn:hover { background: #931c1c; }
   --icon: url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'><path fill='none' stroke='black' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round' d='M4 9V4h5m6 0h5v5m0 6v5h-5m-6 0H4v-5m5-3a3 3 0 1 1 6 0 3 3 0 1 1-6 0'/></svg>");
 }
 
-.brand a::before { width: 26px; height: 26px; background: var(--accent); }
+.brand a::before {
+  content: "";
+  width: 28px;
+  height: 28px;
+  background: url("/static/app.svg") center / contain no-repeat;
+}
 .sidebar-toggle::before, .sidebar-open::before { width: 18px; height: 18px; }
 .sidebar-search::before { color: var(--muted); }

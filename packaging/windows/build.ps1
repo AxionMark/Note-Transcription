@@ -2,7 +2,7 @@
 # 用法（仓库根目录）：
 #   powershell -ExecutionPolicy Bypass -File packaging\windows\build.ps1
 # 想跳过安装包、只出 onedir：加 -SkipInstaller。
-# 产物：build\dist\帧记\ 和 build\installer\帧记-<版本>-win64.exe
+# 产物：build\dist\帧记\ 和 build\installer\ 下的安装程序、安装包 ZIP、绿色版 ZIP
 
 [CmdletBinding()]
 param(
@@ -41,6 +41,10 @@ try {
     & $Py -m pip install --disable-pip-version-check -q --upgrade pip $PyInstallerSpec
     if ($LASTEXITCODE) { throw "装 $PyInstallerSpec 失败" }
     Step "PyInstaller 版本：$((& $Py -m PyInstaller --version))"
+
+    Step "生成多尺寸桌面图标"
+    & $Py (Join-Path $PSScriptRoot "icon.py")
+    if ($LASTEXITCODE) { throw "生成图标失败" }
 
     Step "PyInstaller onedir"
     & $Py -m PyInstaller --noconfirm --distpath $Dist --workpath $Work (Join-Path $PSScriptRoot "desktop.spec")
@@ -91,8 +95,13 @@ try {
     $iss = Join-Path $PSScriptRoot "installer.iss"
     & $InnoSetupPath "/DMyAppVersion=$version" "/DDistDir=$AppDir" $iss
     if ($LASTEXITCODE) { throw "ISCC 编译失败" }
-    $installer = Get-ChildItem (Join-Path $Build "installer") -Filter "*-win64.exe" | Sort-Object LastWriteTime -Descending | Select-Object -First 1
+    $baseName = Join-Path $Build "installer\$AppName-$version-win64"
+    $installer = Get-Item -LiteralPath "$baseName.exe"
     Write-Host ("`n安装包：{0}  ({1:N1} MB)" -f $installer.FullName, ($installer.Length / 1MB))
+
+    Step "压缩安装包和绿色版"
+    Compress-Archive -LiteralPath $installer.FullName -DestinationPath "$baseName-安装包.zip" -Force
+    Compress-Archive -LiteralPath $AppDir -DestinationPath "$baseName-绿色版.zip" -Force
 }
 finally {
     Pop-Location

@@ -163,6 +163,7 @@ def shell(
     return (
         f'<!doctype html><html lang="{ATTRS[chosen]}"><head><meta charset="utf-8">'
         '<meta name="viewport" content="width=device-width,initial-scale=1">'
+        '<link rel="icon" type="image/svg+xml" href="/static/app.svg">'
         f"<title>{escape(title)}</title><link rel=\"stylesheet\" href=\"/static/style.css\">"
         f'</head><body class="{escape(body_class)}">{sidebar}<div class="sidebar-shade" aria-hidden="true"></div>'
         f'<div class="app-main">{body}{settings_panel}</div>{import_dialog_html(chosen)}<script>window.NT={boot};</script>'

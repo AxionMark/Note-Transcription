@@ -55,6 +55,11 @@ class RoutingTest(WorkbenchTest):
         self.assertEqual(status, 200)
         self.assertIn("javascript", headers["Content-Type"])
         self.assertEqual(self.get("/static/style.css")[0], 200)
+        self.assertIn('rel="icon" type="image/svg+xml" href="/static/app.svg"', self.text("/"))
+        status, headers, icon = self.get("/static/app.svg")
+        self.assertEqual(status, 200)
+        self.assertEqual(headers["Content-Type"], "image/svg+xml")
+        self.assertTrue(icon.startswith(b"<svg"))
         # 先按 / 分段再解码，%2f 不会变成新的路径段
         self.assertEqual(self.get("/static/%2e%2e%2fsource.json")[0], 404)
         self.assertEqual(self.get("/static/%2e%2e%2f%2e%2e%2fsource.json")[0], 404)
