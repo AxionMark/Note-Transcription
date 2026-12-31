@@ -156,12 +156,17 @@ function renderOutlineItems() {
     item.dataset.level = head.tagName.slice(1);
     item.textContent = head.textContent.trim();
     item.addEventListener("click", () => {
-      // 按打开时记录的第 at 个标题序号定位（重名标题各归各），只滚 #view 内部容器
+      // 按打开时记录的第 at 个标题序号定位（重名标题各归各）
       const current = outlineHeadings()[at];
       if (!current) return;
       setOutlineMode(false);
-      const delta = current.getBoundingClientRect().top - view.getBoundingClientRect().top;
-      view.scrollTop = view.scrollTop + delta - 8;
+      if (window.getComputedStyle(view).overflowY === "visible") {
+        // 窄屏 #view 不内滚，随窗口滚动：滚到目标标题并留出顶边距（工单 #42）
+        window.scrollTo(0, Math.max(0, current.getBoundingClientRect().top + window.scrollY - 16));
+      } else {
+        const delta = current.getBoundingClientRect().top - view.getBoundingClientRect().top;
+        view.scrollTop = view.scrollTop + delta - 8;
+      }
       tabNoteButton?.focus({ preventScroll: true });
     });
     item.addEventListener("keydown", (event) => {

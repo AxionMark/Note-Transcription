@@ -23,3 +23,10 @@ class NoteOutlineTest(NoteEditTest):
         self.assertIn("Smart Notes", en)
         self.assertIn("Outline", en)
         self.assertNotIn("智能笔记", en)
+
+
+class OutlineNarrowScrollTest(NoteEditTest):
+    def test_bundle_supports_window_scroll_for_non_scrolling_view(self):
+        bundle = self.request("/static/app.js")[1]
+        self.assertIn('window.getComputedStyle(view).overflowY === "visible"', bundle)
+        self.assertIn("window.scrollTo(", bundle)
