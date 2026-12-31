@@ -68,6 +68,7 @@ def page_html(project: Project, lang: str, *, last: jobs.Job | None, desktop) ->
         )
         job_body = job_html(snap, lang)
     next_hint, guide_html, steps_html = step_guide_html(project, note_exists, lang)
+    no_audio = (project.read_source() or {}).get("media", {}).get("has_audio") is False
     head = (
         f'<header><button type="button" class="sidebar-open" aria-controls="sidebar" aria-expanded="false" aria-label="{_copy("js.sidebar_expand", lang)}">☰</button>'
         f'<a href="/">{_copy("index.title", lang)}</a><i>/</i><b>{escape(summary["name"])}</b>'
@@ -75,7 +76,8 @@ def page_html(project: Project, lang: str, *, last: jobs.Job | None, desktop) ->
         f'<details class="run" id="process-tools"{" open" if tools_open else ""}>'
         f'<summary id="tools-summary"><span class="tools-entry">{entry_label}</span>'
         f'<span id="job-compact" role="status" aria-live="polite">{escape(compact_text)}</span></summary>'
-        f'<div class="run-body"><p id="next-step-hint" class="next-step-hint">{escape(next_hint)}</p><div class="steps">'
+        f'<div class="run-body"><div class="next-step-head"><p id="next-step-hint" class="next-step-hint">{escape(next_hint)}</p>'
+        f'<button type="button" class="change-video" data-open-import{" hidden" if not no_audio else ""}>{_copy("guide.reselect_video", lang)}</button></div><div class="steps">'
         + steps_html +
         f'<label><input type="checkbox" id="force">{_copy("project.force", lang)}</label>'
         f'</div>{guide_html}<p class="reuse-hint">{_copy("project.reuse_hint", lang)}</p>'
@@ -198,9 +200,13 @@ def page_html(project: Project, lang: str, *, last: jobs.Job | None, desktop) ->
 
 def step_guide_html(project: Project, note_exists: bool, lang: str) -> tuple[str, str, str]:
     record = project.read_source() or {}
-    has_audio = bool((record.get("artifacts") or {}).get("audio"))
+    artifacts = record.get("artifacts") or {}
+    has_audio = bool(artifacts.get("audio"))
+    no_audio_track = (record.get("media") or {}).get("has_audio") is False
     has_transcript = (project.root / TRANSCRIPT_FILE).is_file()
-    if not has_audio:
+    if no_audio_track:
+        next_step, next_hint = "", _copy("guide.no_audio_track", lang)
+    elif not has_audio:
         next_step, next_hint = "prepare", _copy("guide.next_prepare", lang)
     elif not has_transcript:
         next_step, next_hint = "transcribe", _copy("guide.next_transcribe", lang)
@@ -211,13 +217,13 @@ def step_guide_html(project: Project, note_exists: bool, lang: str) -> tuple[str
 
     spec = [
         ("prepare", False, "step.prepare", "guide.why_prepare", "guide.why_prepare"),
-        ("transcribe", not has_audio, "step.transcribe", "guide.next_why_transcribe", "guide.why_need_audio"),
+        ("transcribe", not has_audio, "step.transcribe", "guide.next_why_transcribe", "guide.no_audio_why" if no_audio_track else "guide.why_need_audio"),
         ("note", not has_transcript, "step.note", "guide.next_why_note", "guide.why_need_transcript"),
     ]
     buttons: list[str] = []
     items: list[str] = []
     for name, blocked, label_key, next_why, blocked_why in spec:
-        done = has_audio if name == "prepare" else has_transcript if name == "transcribe" else note_exists
+        done = (bool(artifacts.get("playback")) or has_audio) if name == "prepare" else has_transcript if name == "transcribe" else note_exists
         if blocked:
             tag_key, cls, why = "guide.tag_blocked", "is-blocked", blocked_why
         elif done and name != next_step:

@@ -18,20 +18,32 @@ let activeUpload = null;
 let importReturnFocus = null;
 let lastFile = null;
 
+function openImporter(trigger) {
+  if (!importer || !pick) return;
+  importReturnFocus = trigger || importOpen;
+  importSession += 1;
+  importBusy = false;
+  activeUpload = null;
+  lastFile = null;
+  pick.value = "";
+  resetImportUi();
+  if (clip) clip.pause();
+  if (!importer.open) importer.showModal();
+  drop?.focus({ preventScroll: true });
+}
+
+document.addEventListener("click", (event) => {
+  const btn = event.target.closest("[data-open-import]");
+  if (!btn || event.defaultPrevented || event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+  event.preventDefault();
+  openImporter(btn);
+});
+
 if (importer && importOpen) {
   importOpen.addEventListener("click", (event) => {
     if (event.defaultPrevented || event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
     event.preventDefault();
-    importReturnFocus = importOpen;
-    importSession += 1;
-    importBusy = false;
-    activeUpload = null;
-    lastFile = null;
-    pick.value = "";
-    resetImportUi();
-    if (clip) clip.pause();
-    importer.showModal();
-    drop?.focus({ preventScroll: true });
+    openImporter(importOpen);
   });
   if (importClose) importClose.addEventListener("click", () => importer.close());
   importer.addEventListener("keydown", (event) => {

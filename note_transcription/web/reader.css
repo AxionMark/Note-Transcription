@@ -842,3 +842,7 @@ button.cc-save-default:hover { border-color: var(--link); color: var(--link); }
   color: inherit;
   cursor: pointer;
 }
+
+.next-step-head { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.next-step-head .next-step-hint { flex: 1 1 320px; margin-bottom: 0; }
+.change-video { flex: none; margin-bottom: 8px; }

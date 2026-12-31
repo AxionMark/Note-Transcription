@@ -293,6 +293,9 @@ async function refreshAfterJob() {
   const nextHint = nextDoc.getElementById("next-step-hint");
   const curHint = document.getElementById("next-step-hint");
   if (nextHint && curHint) curHint.textContent = nextHint.textContent;
+  const nextChangeBtn = nextDoc.querySelector(".change-video");
+  const curChangeBtn = document.querySelector(".change-video");
+  if (nextChangeBtn && curChangeBtn) curChangeBtn.hidden = nextChangeBtn.hidden;
   const nextGuide = nextDoc.getElementById("step-guide");
   const curGuide = document.getElementById("step-guide");
   if (nextGuide && curGuide) curGuide.innerHTML = nextGuide.innerHTML;

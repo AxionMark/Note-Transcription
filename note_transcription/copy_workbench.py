@@ -78,6 +78,15 @@ COPY: dict[str, tuple[str, str]] = {
         "Transcript text is ready; confirm usage to generate the note.",
     ),
     "guide.why_done": ("本地已有该步骤产物；未勾选覆盖重做时直接复用。", "Output for this step exists locally; reused unless Overwrite is ticked."),
+    "guide.no_audio_track": (
+        "此视频没有音轨，无法转写。你可以继续播放观看画面，或点击「重新选择视频」换一个带音轨的视频。",
+        "This video has no audio track and cannot be transcribed. You can keep watching the video, or click “Choose another video” to pick one with audio.",
+    ),
+    "guide.no_audio_why": (
+        "此视频没有音轨，转写不可用，不会发起转写请求。",
+        "This video has no audio track, so transcription is unavailable and no transcription request will be sent.",
+    ),
+    "guide.reselect_video": ("重新选择视频", "Choose another video"),
     "guide.why_need_audio": (
         "缺少准备素材生成的音频：先运行「准备素材」，再启动转写。",
         "Audio from Prepare media is missing: run Prepare media first, then Transcribe.",
