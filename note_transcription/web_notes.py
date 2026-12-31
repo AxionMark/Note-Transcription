@@ -3,7 +3,10 @@
 from __future__ import annotations
 
 import hashlib
+import json
+import os
 import re
+import threading
 from datetime import datetime
 from html import escape
 from pathlib import Path
@@ -15,6 +18,36 @@ from .i18n import t as _copy
 from .uploads import safe_file_name
 
 BACKUP_FILE = "note.orig.md"
+RECENT_FILE = "recent.json"
+_RECENT_LOCK = threading.Lock()
+
+
+def record_project_open(base_dir: Path, pid: str) -> None:
+    """记录一次实际打开项目：最近打开的排最前、去重并落盘，重启后仍保持顺序（工单 #43）。"""
+    with _RECENT_LOCK:
+        path = base_dir / RECENT_FILE
+        try:
+            raw = json.loads(path.read_text(encoding="utf-8")) if path.is_file() else []
+        except (ValueError, OSError):
+            raw = []
+        ids = [x for x in raw if isinstance(x, str) and x != pid] if isinstance(raw, list) else []
+        ids.insert(0, pid)
+        try:
+            base_dir.mkdir(parents=True, exist_ok=True)
+            tmp = path.with_name(path.name + ".tmp")
+            tmp.write_text(json.dumps(ids[:50], ensure_ascii=False) + "\n", encoding="utf-8")
+            os.replace(tmp, path)
+        except OSError:
+            pass
+
+
+def recent_project_ids(base_dir: Path) -> list[str]:
+    path = base_dir / RECENT_FILE
+    try:
+        raw = json.loads(path.read_text(encoding="utf-8")) if path.is_file() else []
+    except (ValueError, OSError):
+        return []
+    return [x for x in raw if isinstance(x, str)] if isinstance(raw, list) else []
 
 
 def download_name(project: Project) -> str:

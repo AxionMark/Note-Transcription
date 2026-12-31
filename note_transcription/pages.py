@@ -10,13 +10,15 @@ from . import i18n, tools, uploads
 from .storage import list_projects
 from .i18n import t as _copy
 from .settings_page import settings_view_html
-from .web_notes import sidebar_history_html, summarize
+from .web_notes import recent_project_ids, sidebar_history_html, summarize
 
 ATTRS = {"zh": "zh-CN", "en": "en"}
 
 
 def index_html(base_dir: Path, lang: str = i18n.DEFAULT, view: str = "notes", *, desktop=None) -> str:
     projects = sorted(list_projects(base_dir), key=lambda item: item.root.stat().st_mtime, reverse=True)
+    rank = {pid: index for index, pid in enumerate(recent_project_ids(base_dir))}
+    projects.sort(key=lambda item: (0, rank[item.root.name]) if item.root.name in rank else (1, 0))
     if view == "recent":
         projects = projects[:5]
     rows = []

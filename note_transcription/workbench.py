@@ -13,7 +13,7 @@ from .storage import project_id
 from .pages import index_html
 from .project_page import page_html
 from .web_http import LocalHandler, cookie_value
-from .web_notes import BACKUP_FILE, TIMELINK, api_payload, download_name, note_version, read_note
+from .web_notes import BACKUP_FILE, TIMELINK, api_payload, download_name, note_version, read_note, record_project_open
 
 MAX_NOTE = 200_000
 _SAVE_LOCK = threading.Lock()
@@ -324,6 +324,7 @@ class WorkbenchHandler(LocalHandler):
                     return self._text(404, self._copy("err.project"))
                 if parts[0] == "api":
                     return self._json(api_payload(project, self.lang))
+                record_project_open(self.root_dir, parts[1])
                 return self._page(page_html(
                     project, self.lang, last=REGISTRY.latest(project.root.name), desktop=DESKTOP,
                 ))
