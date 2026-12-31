@@ -1,0 +1,97 @@
+COPY: dict[str, tuple[str, str]] = {
+    "note_tabs.label": ("笔记视图切换", "Note view switcher"),
+    "note_tabs.note": ("智能笔记", "Smart Notes"),
+    "note_tabs.outline": ("大纲", "Outline"),
+    "js.note_tabs_empty": (
+        "这篇笔记还没有标题章节，可直接阅读或编辑正文。",
+        "This note has no section headings yet. You can read or edit the body directly.",
+    ),
+    "tools.retry_save": ("重试保存", "Retry save"),
+    "tools.clear_format": ("清除格式", "Clear format"),
+    "tools.format_toolbar": ("选中文字格式工具", "Selection formatting toolbar"),
+    "js.autosave_unsaved": ("未保存", "Unsaved"),
+    "js.autosave_saving": ("保存中…", "Saving..."),
+    "js.autosave_failed": ("保存失败", "Save failed"),
+    "js.autosave_error_hint": (
+        "自动保存失败：{error}。最新内容仍保留在编辑器里，可点「重试保存」重试，继续输入也会自动再存。",
+        "Autosave failed: {error}. Your latest draft is still in the editor. Click Retry save, or keep typing to retry automatically.",
+    ),
+    "cc.menu_title": ("字幕", "Subtitles"),
+    "cc.close_label": ("关闭字幕菜单", "Close subtitle menu"),
+    "cc.show_original": ("显示原文字幕", "Show transcript captions"),
+    "cc.button_label": ("字幕菜单（CC）", "Captions menu (CC)"),
+    "cc.no_transcript_hint": (
+        "当前视频还没有转写结果。请先关闭菜单，在上方处理步骤点击「转写」，完成后再打开这里开启字幕；这里不会显示任何示例字幕。",
+        "No transcript for this video yet. Close this menu and click \"Transcribe\" in the process steps above to generate one, then reopen to enable captions. No sample captions are shown here.",
+    ),
+    "cc.show_bilingual": ("显示译文（双语字幕）", "Translated captions"),
+    "cc.target_lang_label": ("译文语言", "Caption language"),
+    "cc.lang_en": ("英语", "English"),
+    "cc.lang_zh": ("简体中文", "Simplified Chinese"),
+    "trans.confirm_title": ("生成双语字幕确认", "Confirm translated captions"),
+    "trans.confirm_ok": ("确认并生成", "Confirm & generate"),
+    "trans.cost_line": (
+        "可能费用：调用你当前配置的笔记生成服务（LLM），按 Token 用量计费，可能产生少量费用（以服务商计费规则为准）。",
+        "Possible cost: calls your configured note-generation service (LLM); token usage may incur a small charge per provider pricing rules.",
+    ),
+    "trans.temp_line": (
+        "临时保留规则：译文只存于本次页面打开的内存中，切换项目、刷新或关闭后立即清除；不写入笔记、转写文件、浏览器存储或导出文件。",
+        "Temporary retention: translations live only in page memory while open and are cleared on project switch, refresh, or close; never written to notes, transcript files, browser storage, or exports.",
+    ),
+    "trans.retry_btn": ("重试翻译", "Retry translation"),
+    "trans.err_missing_config": (
+        "缺少笔记生成服务的 API Key 或有效配置。请先在侧栏「设置」里配置笔记生成服务并保存；本次未向任何服务发送文本。",
+        "Missing API key or valid note-generation service configuration. Set it up and save in Settings first; no text was sent to any service.",
+    ),
+    "trans.err_bad_config": (
+        "笔记生成服务配置无效：{detail}（未发送任何文本）",
+        "Invalid note-generation service configuration: {detail} (no text was sent)",
+    ),
+    "trans.err_no_units": ("当前视频没有可翻译的本地转写文本。", "No local transcript text available to translate."),
+    "trans.err_too_long": (
+        "转写文本过长（{chars} 字，上限 {max}），暂不能一次性翻译。",
+        "Transcript is too long ({chars} chars, limit {max}) to translate in one request.",
+    ),
+    "trans.err_incomplete": (
+        "服务返回的译文不完整（缺少 {n} 条编号译文）。已保留原文且未缓存半成品，可重试。",
+        "Service returned incomplete translations ({n} numbered items missing). Original text kept and partial output not cached; please retry.",
+    ),
+    "trans.err_format": (
+        "服务返回的内容无法按编号解析为译文 JSON。已保留原文，可重试。",
+        "Could not parse numbered JSON translations from the service reply. Original text kept; you can retry.",
+    ),
+    "trans.err_service": (
+        "翻译服务调用失败：{error}。原文保持不变，可主动重试。",
+        "Translation service call failed: {error}. Original text unchanged; you can retry.",
+    ),
+    "js.trans_line_service": (
+        "目标服务：{provider}（模型 {model}，接口地址 {url}）",
+        "Target service: {provider} (model {model}, endpoint {url})",
+    ),
+    "js.trans_line_content": (
+        "发送内容：当前视频本地转写文本，共 {count} {unitLabel}、约 {chars} 字（只发送转写文本，不发送音视频；时间一律取自本地转写）。",
+        "Text sent: current video's local transcript, {count} {unitLabel} (~{chars} chars). Only transcript text is sent, never audio/video; timing always comes from local transcript.",
+    ),
+    "js.trans_unit_sentence": ("句", "sentences"),
+    "js.trans_unit_chunk": ("段", "segments"),
+    "js.trans_line_lang": ("目标语言：{langLabel}", "Target language: {langLabel}"),
+    "js.trans_generating": ("正在请求笔记生成服务生成临时译文…", "Requesting temporary translations from the note service..."),
+    "js.trans_ready": ("译文已生成（只保留在本次页面打开期间）。", "Translations ready (kept only while this page stays open)."),
+    "js.trans_cached": ("已复用本次打开已缓存的译文，未重新发送文本。", "Reused translations cached in this session; nothing was re-sent."),
+    "settings.trans_pref_section": ("播放与字幕", "Playback & subtitles"),
+    "settings.trans_pref_label": ("默认翻译语言", "Default caption language"),
+    "settings.trans_pref_hint": (
+        "开启双语字幕时使用此语言。在播放器 CC 菜单临时切换只影响当前视频，打开其他视频会恢复此默认值。",
+        "Used when generating translated captions. Temporary switches in the player CC menu only affect the current video; opening another video restores this default.",
+    ),
+    "settings.trans_pref_storage_hint": (
+        "只在此浏览器保存语言代码偏好，不保存任何译文。",
+        "Only this language code preference is saved in this browser, never any translations.",
+    ),
+    "cc.set_default_lang": ("将当前语言设为默认", "Set current language as default"),
+    "js.trans_pref_saved": ("已更新默认翻译语言", "Default caption language updated"),
+    "js.trans_pref_failed": (
+        "无法保存浏览器偏好，请检查浏览器存储权限；临时切换语言仍可用。",
+        "Could not save browser preference (check browser storage permission). Temporary language switching still works.",
+    ),
+}

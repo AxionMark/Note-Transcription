@@ -57,13 +57,13 @@ class CopyTableTest(unittest.TestCase):
         self.assertEqual(same, [], "这些键没翻，或者不该进表")
 
     def copy_keys_in_code(self) -> set[str]:
-        """代码里出现过的文案键字面量（i18n.py 自己的表和文件名一样的字面量除外）。"""
+        """代码里出现过的文案键字面量（排除文案表和文件名）。"""
         import pathlib
 
         root = pathlib.Path(workbench.__file__).parent
         found: set[str] = set()
-        for source in [*(root / "workbench.py").parent.glob("*.py"), root / "web" / "app.js"]:
-            if source.name == "i18n.py":
+        for source in [*root.glob("*.py"), *(root / "web").glob("*.js")]:
+            if source.name == "i18n.py" or source.name.startswith("copy_"):
                 continue
             for key in SOURCE_KEYS.findall(source.read_text(encoding="utf-8")):
                 if key.split(".")[0] in GROUPS and not FILES.search(key):
