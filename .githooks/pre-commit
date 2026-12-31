@@ -1,22 +1,46 @@
 #!/usr/bin/env python
-"""按暂存区中的实际内容检查文件大小。"""
+"""检查暂存文件名和体积。"""
 import os
 import subprocess
 import sys
+from fnmatch import fnmatchcase
 from pathlib import PurePosixPath
 
 LIMIT = 20_000
 SKIP = {"build", "dist", "node_modules", "generated", "__pycache__"}
 LOCKS = {"package-lock.json", "npm-shrinkwrap.json", "pnpm-lock.yaml", "bun.lockb"}
 
+MEDIA = {
+    ".mp4", ".m4v", ".mkv", ".mov", ".webm", ".avi", ".ts", ".mpg", ".flv", ".wmv",
+    ".mp3", ".wav", ".m4a", ".aac", ".flac", ".ogg", ".opus", ".wma", ".m4b",
+    ".png", ".jpg", ".jpeg", ".gif", ".webp", ".svg", ".avif", ".heic", ".bmp", ".tif", ".tiff", ".ico",
+}
+PRIVATE = (
+    ".env*", "*.pem", "*.key", "*.p12", "*.pfx", "*.keystore", "id_rsa*", "id_ed25519*",
+    "credentials*", "config.local.*", ".npmrc", ".netrc", "secrets.*",
+)
+
+base = []
+if sys.argv[1:] == ["--all"]:
+    empty_tree = subprocess.check_output(["git", "hash-object", "-t", "tree", "--stdin"], input=b"")
+    base.append(empty_tree.decode().strip())
 changes = subprocess.check_output([
-    "git", "diff", "--cached", "--raw", "--no-renames", "--no-abbrev", "--diff-filter=AMT", "-z",
+    "git", "diff", "--cached", "--raw", "--no-renames", "--no-abbrev", "--diff-filter=AMT", "-z", *base,
 ])
 entries = iter(changes.split(b"\0")[:-1])
 failed = False
 for meta, name in zip(entries, entries):
     _, mode, _, blob, _ = meta.split()
     path = PurePosixPath(os.fsdecode(name))
+    filename = path.name.lower()
+    if path.suffix.lower() in MEDIA:
+        print(f"{path} 是媒体文件。请存放在 Git 之外，验收截图用 docs/evidence/。", file=sys.stderr)
+        failed = True
+        continue
+    if filename != ".env.example" and any(fnmatchcase(filename, rule) for rule in PRIVATE):
+        print(f"{path} 可能包含本机凭据。请移出暂存区，示例仅用 .env.example 占位。", file=sys.stderr)
+        failed = True
+        continue
     if not mode.startswith(b"100") or SKIP.intersection(path.parts[:-1]):
         continue
     if path.name in LOCKS or path.suffix == ".lock" or ".generated." in path.name:
