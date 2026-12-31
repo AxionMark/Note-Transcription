@@ -30,6 +30,26 @@ def page_html(project: Project, lang: str, *, last: jobs.Job | None, desktop) ->
     else:
         note = f'<p class="empty">{_copy("project.empty_transcript", lang)}</p>'
     note_exists = (project.root / NOTE_FILE).is_file()
+    conflict_bar = (
+        f'<div id="conflict-bar" class="conflict-bar" role="status" hidden>'
+        f'<p class="conflict-text"><strong>{_copy("conflict.title", lang)}</strong>'
+        f'<span>{_copy("conflict.message", lang)}</span></p>'
+        f'<div class="conflict-actions">'
+        f'<button type="button" id="conflict-copy">{_copy("tools.copy", lang)}</button>'
+        f'<button type="button" id="conflict-download">{_copy("tools.export", lang)}</button>'
+        f'<button type="button" id="conflict-reload">{_copy("conflict.reload", lang)}</button>'
+        "</div></div>"
+        if note_exists else ""
+    )
+    reload_dialog = (
+        f'<dialog id="conflict-reload-dialog" aria-labelledby="conflict-reload-title">'
+        f'<h2 id="conflict-reload-title">{_copy("conflict.reload_title", lang)}</h2>'
+        f'<p>{_copy("conflict.reload_message", lang)}</p><div class="dialog-actions">'
+        f'<button type="button" id="conflict-reload-cancel">{_copy("js.spend_cancel", lang)}</button>'
+        f'<button type="button" id="conflict-reload-confirm" class="danger-btn">{_copy("conflict.reload_confirm", lang)}</button>'
+        "</div></dialog>"
+        if note_exists else ""
+    )
     last_status = last.status if last else ""
     tools_open = not note_exists or last_status in {"running", "failed"}
     entry_label = _copy("project.reprocess" if note_exists else "project.process_tools", lang)
@@ -154,13 +174,13 @@ def page_html(project: Project, lang: str, *, last: jobs.Job | None, desktop) ->
         '<ol id="lines"></ol>'
         f'<p class="hint transcript-empty" id="transcript-empty" hidden>{_copy("project.no_transcript_match", lang)}</p>'
         "</details>"
-        f'</section><section class="note" data-note-version="{summary["note_version"]}"><p id="note-error" class="note-error" role="alert" hidden></p>{tools}'
+        f'</section><section class="note" data-note-version="{summary["note_version"]}"><p id="note-error" class="note-error" role="alert" hidden></p>{conflict_bar}{tools}'
         f'<div class="note-tabs" role="tablist" aria-label="{_copy("note_tabs.label", lang)}">'
         f'<button type="button" class="note-tab" id="tab-note" role="tab" aria-selected="true" aria-controls="view">{_copy("note_tabs.note", lang)}</button>'
         f'<button type="button" class="note-tab" id="tab-outline" role="tab" aria-selected="false" aria-controls="outline-panel">{_copy("note_tabs.outline", lang)}</button>'
         f'</div><div id="note-project-title" class="note-project-title" role="heading" aria-level="1">{escape(summary["name"])}</div><div id="view">{note}</div>'
         f'<div id="outline-panel" class="outline-panel" role="tabpanel" aria-labelledby="tab-outline" hidden></div></section></main>'
-        f"{spend_dialog}{trans_dialog}"
+        f"{spend_dialog}{trans_dialog}{reload_dialog}"
         f'<dialog id="leave-dialog" aria-labelledby="leave-title"><h2 id="leave-title">{_copy("leave.title", lang)}</h2>'
         f'<p>{_copy("leave.message", lang)}</p><div class="dialog-actions">'
         f'<button type="button" id="leave-stay">{_copy("leave.stay", lang)}</button>'

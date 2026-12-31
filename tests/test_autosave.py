@@ -81,3 +81,20 @@ class BaseVersionConflictTest(NoteEditTest):
         self.assertEqual(s2, 200)
         self.assertEqual(self.note(), NOTE + "\n第二次\n")
         self.assertNotEqual(v1, json.loads(b2)["version"])
+
+
+class ConflictUiRenderTest(NoteEditTest):
+    def test_conflict_actions_and_confirm_dialog_render_in_both_languages(self):
+        zh = self.request(f"/p/{self.pid}")[1]
+        for needle in ('id="conflict-bar" class="conflict-bar" role="status" hidden>', 'id="conflict-copy"', 'id="conflict-download"', 'id="conflict-reload"', 'id="conflict-reload-dialog"', 'id="conflict-reload-cancel"', 'id="conflict-reload-confirm"'):
+            self.assertIn(needle, zh)
+        self.assertIn("舍弃本窗口当前未保存的草稿", zh)
+        en = self.request(f"/p/{self.pid}", headers={"Cookie": "nt-lang=en"})[1]
+        self.assertIn("Discard draft and reload", en)
+        self.assertIn("Reload saved version", en)
+
+    def test_conflict_ui_absent_without_note(self):
+        (self.project.root / NOTE_FILE).unlink()
+        page = self.request(f"/p/{self.pid}")[1]
+        self.assertNotIn('id="conflict-bar"', page)
+        self.assertNotIn('id="conflict-reload-dialog"', page)

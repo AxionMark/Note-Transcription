@@ -44,7 +44,7 @@ function htmlToMarkdown(root) {
 }
 
 function currentNoteMarkdown() {
-  if (editingNote && view) return hasUnsavedChanges() ? htmlToMarkdown(view) : editor.value;
+  if (editingNote && view) return hasUnsavedChanges() || saveConflict ? htmlToMarkdown(view) : editor.value;
   if (richEditor && !richEditor.hidden) return htmlToMarkdown(richEditor);
   return editor ? editor.value : "";
 }

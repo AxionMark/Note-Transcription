@@ -13,6 +13,18 @@ COPY: dict[str, tuple[str, str]] = {
     "js.autosave_saving": ("保存中…", "Saving..."),
     "js.autosave_failed": ("保存失败", "Save failed"),
     "js.save_conflict_status": ("版本冲突，未保存", "Version conflict — unsaved"),
+    "conflict.title": ("笔记版本冲突。", "Note version conflict."),
+    "conflict.message": (
+        "其他窗口已保存新版本。当前修改仍保留在本页且尚未保存，可先复制或下载草稿，再决定是否载入已保存版本。",
+        "Another window saved a newer version. Your changes remain here unsaved — copy or download them first, or load the saved version.",
+    ),
+    "conflict.reload": ("重新载入已保存版本", "Reload saved version"),
+    "conflict.reload_title": ("载入本地已保存的版本？", "Load the locally saved version?"),
+    "conflict.reload_message": (
+        "重新载入会舍弃本窗口当前未保存的草稿，改为显示本地最新保存的内容。其他窗口已保存的版本不会被改动。",
+        "Reloading discards this window's unsaved draft and replaces it with the latest saved version on disk. Saved versions in other windows are not changed.",
+    ),
+    "conflict.reload_confirm": ("舍弃草稿并重新载入", "Discard draft and reload"),
     "js.autosave_error_hint": (
         "自动保存失败：{error}。最新内容仍保留在编辑器里，可点「重试保存」重试，继续输入也会自动再存。",
         "Autosave failed: {error}. Your latest draft is still in the editor. Click Retry save, or keep typing to retry automatically.",
