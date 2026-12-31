@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import re
 
-from note_transcription import workbench
+from note_transcription import web_notes
 from note_transcription.note import NOTE_FILE
 from tests.note_edit_support import NOTE, NoteEditTest
 
@@ -42,7 +42,7 @@ class NoteLayoutTest(NoteEditTest):
         self.assertEqual(self.fetch(f"/export/{self.pid}")[2], before_bytes)
 
     def test_markdown_html_stays_clean_for_storage_and_export_ignores_view(self):
-        markup = workbench.markdown_html("一句话概括。\n\n普通段落 [00:05](#seg-1)")
+        markup = web_notes.markdown_html("一句话概括。\n\n普通段落 [00:05](#seg-1)")
         self.assertIn("<p>一句话概括。</p>", markup)
         self.assertNotIn("note-summary", markup)
         status, headers, body = self.fetch(f"/export/{self.pid}")
@@ -50,7 +50,7 @@ class NoteLayoutTest(NoteEditTest):
         self.assertEqual(body.decode("utf-8"), NOTE)
 
     def test_stylesheet_has_hierarchy_stamp_focus_and_bilingual_play_hints(self):
-        css = (workbench.WEB_DIR / "style.css").read_text(encoding="utf-8")
+        css = self.fetch("/static/style.css")[2].decode("utf-8")
         self.assertIn(".note:not(:has(#view h1)) .note-project-title", css)
         self.assertIn("#view p.note-summary", css)
         self.assertIn("#view a.stamp:focus-visible", css)

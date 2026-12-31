@@ -9,7 +9,7 @@ import sys
 from pathlib import Path
 from unittest import mock
 
-from note_transcription import config, workbench
+from note_transcription import config, llm
 from note_transcription.storage import open_project, project_id
 from tests.settings_support import SettingsCase, HDRS, FakeLlmServer
 
@@ -256,7 +256,7 @@ class LlmSettingsTest(SettingsCase):
         self.assertIn("鉴权失败", auth["message"])
         self.assertNotIn("wrong-llm-key", json.dumps(auth))
 
-        with mock.patch.object(workbench, "LLM_TEST_TIMEOUT", 0.4):
+        with mock.patch.object(llm, "TEST_TIMEOUT", 0.4):
             _, slow = self.post_json("/api/settings/llm/test", {
                 "api": "openai", "baseUrl": self.fake_llm.url("/slow/v1"), "model": "m", "apiKey": LLM_SECRET,
             })

@@ -176,11 +176,12 @@ def chat(
     return _extract(payload, provider.api, lang)
 
 
+TEST_TIMEOUT = 15.0
 TEST_PROMPT = "Reply with OK only."
 TEST_MAX_TOKENS = 16
 
 
-def test_connection(provider: LlmProvider, api_key: str, timeout: float = 15.0, lang: str = DEFAULT) -> dict:
+def test_connection(provider: LlmProvider, api_key: str, timeout: float = TEST_TIMEOUT, lang: str = DEFAULT) -> dict:
     """按协议单次发送最小测试文本验证连通/模型/鉴权/超时，不使用项目原文、不保存配置。"""
     base = (provider.base_url or "").strip().rstrip("/")
     parsed = urllib.parse.urlparse(base) if base else None

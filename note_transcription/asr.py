@@ -160,6 +160,7 @@ def transcribe(
     return text
 
 
+TEST_TIMEOUT = 15.0
 TEST_AUDIO_SECONDS = 1.0
 TEST_AUDIO_RATE = 16000
 
@@ -177,7 +178,7 @@ def test_tone_audio() -> tuple[bytes, str, str]:
     return buf.getvalue(), "asr-test-tone.wav", "audio/wav"
 
 
-def test_connection(provider: Provider, api_key: str, timeout: float = 15.0, lang: str = DEFAULT) -> dict:
+def test_connection(provider: Provider, api_key: str, timeout: float = TEST_TIMEOUT, lang: str = DEFAULT) -> dict:
     """单次请求 /audio/transcriptions 验证连通性、鉴权与协议；不重试、不保存配置。"""
     base = (provider.base_url or "").strip().rstrip("/")
     parsed = urllib.parse.urlparse(base) if base else None

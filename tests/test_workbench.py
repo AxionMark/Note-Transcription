@@ -5,9 +5,8 @@ from __future__ import annotations
 import json
 import unittest
 import urllib.request
-from pathlib import Path
 
-from note_transcription import i18n, workbench
+from note_transcription import web_notes, i18n, workbench
 from tests.http_support import start_server, stop_server
 from tests.workbench_support import WorkbenchTest, PROJECT, SEGMENTS, SENTENCE_SEGMENTS
 
@@ -136,16 +135,16 @@ class NoteRenderTest(WorkbenchTest):
 
 class MarkdownTest(unittest.TestCase):
     def test_bold_and_italic_and_paragraphs(self):
-        markup = workbench.markdown_html("**重点**与普通 *强调*\n\n换段的正文")
+        markup = web_notes.markdown_html("**重点**与普通 *强调*\n\n换段的正文")
         self.assertIn("<strong>重点</strong>", markup)
         self.assertIn("<em>强调</em>", markup)
         self.assertEqual(markup.count("<p>"), 2)
 
     def test_stamp_without_a_clock_shape_is_left_as_plain_text(self):
-        self.assertNotIn("data-seg", workbench.markdown_html("[看这段](#seg-3)"))
+        self.assertNotIn("data-seg", web_notes.markdown_html("[看这段](#seg-3)"))
 
     def test_quotes_are_escaped_for_attributes(self):
-        markup = workbench.markdown_html('- 引号 " 与 & 符号 [00:05](#seg-1)')
+        markup = web_notes.markdown_html('- 引号 " 与 & 符号 [00:05](#seg-1)')
         self.assertIn("&amp;", markup)
         self.assertIn('data-seg="1"', markup)
         self.assertNotIn('引号 " 与', markup)
@@ -263,7 +262,7 @@ class SentenceJumpTest(WorkbenchTest):
         self.assertIn('<body class="reader-page">', body)
         self.assertIn(f'class="header-export" href="/export/{PROJECT}"', body)
         self.assertIn("下载 Markdown", body)
-        css = (Path(workbench.__file__).parent / "web" / "style.css").read_text(encoding="utf-8")
+        css = self.text("/static/style.css")
         self.assertIn("grid-template-columns: 46fr 54fr", css)
         self.assertIn(".note > #view", css)
         self.assertIn("overflow: auto", css)

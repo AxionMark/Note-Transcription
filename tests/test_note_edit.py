@@ -8,7 +8,7 @@ import urllib.parse
 import urllib.request
 from unittest import mock
 
-from note_transcription import workbench
+from note_transcription import web_notes, workbench
 from note_transcription.note import NOTE_FILE
 from tests.note_edit_support import NoteEditTest, NOTE
 
@@ -120,7 +120,7 @@ class ExportTest(NoteEditTest):
         self.assertIn("换行第二行再改", page)
         record = json.loads((self.project.root / "source.json").read_text(encoding="utf-8"))
         self.assertEqual(record["source"]["file_name"], self.video.name)
-        self.assertEqual(workbench.summarize(self.project)["name"], self.video.name)
+        self.assertEqual(web_notes.summarize(self.project)["name"], self.video.name)
 
     def test_a_project_without_a_note_says_what_to_run(self):
         (self.project.root / NOTE_FILE).unlink()
@@ -152,7 +152,7 @@ class PageTest(NoteEditTest):
         self.assertNotIn('id="editor"', page)
 
     def test_summarize_carries_the_raw_markdown(self):
-        self.assertEqual(workbench.summarize(self.project)["note_source"], NOTE)
+        self.assertEqual(web_notes.summarize(self.project)["note_source"], NOTE)
 
     def test_the_export_link_keeps_server_href_and_carries_expected_download_name(self):
         # href 保留 /export 作兜底；左键点击时由前端下载此刻草稿，文件名与服务端一致

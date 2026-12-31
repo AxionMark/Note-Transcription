@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from note_transcription import workbench
 from note_transcription.note import NOTE_FILE
 from tests.note_edit_support import NoteEditTest
 
@@ -17,7 +16,7 @@ class SelectionToolbarTest(NoteEditTest):
         self.assertIn('aria-label="选中文字格式工具" hidden>', zh)
         en = self.request(f"/p/{self.pid}", headers={"Cookie": "nt-lang=en"})[1]
         self.assertIn('>Clear format</button>', en)
-        css = (workbench.WEB_DIR / "style.css").read_text(encoding="utf-8")
+        css = self.fetch("/static/style.css")[2].decode("utf-8")
         self.assertIn("#format[hidden] { display: none !important; }", css)
         self.assertIn("position: fixed;", css)
 

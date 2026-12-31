@@ -9,7 +9,7 @@ import sys
 from pathlib import Path
 from unittest import mock
 
-from note_transcription import asr, config, workbench
+from note_transcription import asr, config
 from note_transcription.storage import open_project, project_id
 from tests.settings_support import SettingsCase, HDRS, FakeAsrServer
 
@@ -222,7 +222,7 @@ class SettingsTest(SettingsCase):
         self.assertFalse(net_err["ok"])
         self.assertIn(net_err["kind"], {"network", "timeout"})
 
-        with mock.patch.object(workbench, "ASR_TEST_TIMEOUT", 0.4):
+        with mock.patch.object(asr, "TEST_TIMEOUT", 0.4):
             _, slow = self.post_json("/api/settings/asr/test", {
                 "baseUrl": self.fake_asr.url("/slow/v1"), "model": "m1", "apiKey": SAVED_SECRET,
             })

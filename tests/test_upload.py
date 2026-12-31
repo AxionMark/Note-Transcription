@@ -9,7 +9,7 @@ import urllib.parse
 import urllib.request
 from pathlib import Path
 
-from note_transcription import i18n, workbench
+from note_transcription import uploads, i18n, workbench
 from note_transcription.storage import UPLOAD_SUBDIR, project_id
 from tests.http_support import fetch
 from tests.jobs_support import JobTest
@@ -91,12 +91,12 @@ class ReceiveTest(UploadTest):
         self.assertEqual(self.uploads(), [])
 
     def test_refuses_files_bigger_than_the_cap(self):
-        original = workbench.MAX_UPLOAD
-        workbench.MAX_UPLOAD = 1024
+        original = uploads.MAX_UPLOAD
+        uploads.MAX_UPLOAD = 1024
         try:
             status, text = self.upload("大.mp4", b"x" * 2048)
         finally:
-            workbench.MAX_UPLOAD = original
+            uploads.MAX_UPLOAD = original
         self.assertEqual(status, 413, text)
         self.assertIn("MB", text)
         self.assertEqual(self.uploads(), [])
@@ -143,8 +143,8 @@ class WireTest(UploadTest):
 class ProjectImportDialogTest(UploadTest):
     def test_dialog_is_on_both_pages_once_in_zh_and_en_with_formats_and_cloud_note(self):
         pid = next((self.tmp / "videos").iterdir()).name
-        formats = ", ".join(suffix.lstrip(".").upper() for suffix in sorted(workbench.UPLOAD_SUFFIXES))
-        mb = workbench.MAX_UPLOAD // 1024 // 1024
+        formats = ", ".join(suffix.lstrip(".").upper() for suffix in sorted(uploads.UPLOAD_SUFFIXES))
+        mb = uploads.MAX_UPLOAD // 1024 // 1024
         for path in ("/", f"/p/{pid}"):
             for lang in ("zh", "en"):
                 with self.subTest(path=path, lang=lang):
@@ -163,7 +163,7 @@ class ProjectImportDialogTest(UploadTest):
                     self.assertIn(f'>{i18n.t("import.retry", lang)}</button>', body)
                     self.assertIn(f'>{i18n.t("import.reselect", lang)}</button>', body)
                     self.assertIn(f'>{i18n.t("import.stage_upload", lang)}</li>', body)
-                    for suffix in workbench.UPLOAD_SUFFIXES:
+                    for suffix in uploads.UPLOAD_SUFFIXES:
                         self.assertIn(suffix, body.split('id="pick"', 1)[1].split(">", 1)[0])
 
     def test_upload_from_project_prepares_locally_and_target_page_opens_without_cloud_step(self):

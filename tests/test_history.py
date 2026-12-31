@@ -10,7 +10,7 @@ import urllib.request
 from datetime import datetime, timedelta
 from pathlib import Path
 
-from note_transcription import i18n, tools, workbench
+from note_transcription import web_notes, i18n, tools, workbench
 from note_transcription.storage import open_project
 from tests.http_support import fetch, start_server, stop_server
 
@@ -102,7 +102,7 @@ class HistorySidebarTest(unittest.TestCase):
         m = now.month - 2
         y = now.year + (m - 1) // 12
         m = (m - 1) % 12 + 1
-        self.assertIn(f">{workbench.MONTH_SHORT_EN[m - 1]} {y}<", en)
+        self.assertIn(f">{web_notes.MONTH_SHORT_EN[m - 1]} {y}<", en)
 
     def test_selected_state_and_thumb_or_placeholder(self):
         without_play = self.add_project("no-thumb", days_ago=1, note="# 没有预览图\n")
