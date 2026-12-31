@@ -27,20 +27,24 @@ function htmlToMarkdown(root) {
   for (const el of root.children) {
     const tag = el.tagName.toLowerCase();
     if (/^h[1-4]$/.test(tag)) {
-      blocks.push(`${"#".repeat(Number(tag[1]))} ${inlineOf(el).replace(/\n/g, " ")}`);
+      const text = inlineOf(el).replace(/\n/g, " ").trim();
+      if (text) blocks.push(`${"#".repeat(Number(tag[1]))} ${text}`);
     } else if (tag === "ul" || tag === "ol") {
       const items = [...el.children]
         .filter((x) => x.tagName.toLowerCase() === "li")
-        .map((li) => `- ${inlineOf(li).replace(/\n/g, "\n  ")}`);
+        .map((li) => inlineOf(li).replace(/\n/g, "\n  ").trim())
+        .filter(Boolean)
+        .map((text) => `- ${text}`);
       if (items.length) blocks.push(items.join("\n"));
     } else if (tag === "li") {
-      blocks.push(`- ${inlineOf(el)}`);
+      const text = inlineOf(el).trim();
+      if (text) blocks.push(`- ${text}`);
     } else {
       const text = inlineOf(el);
       if (text) blocks.push(text);
     }
   }
-  return blocks.join("\n\n").trim() + "\n";
+  return blocks.length ? blocks.join("\n\n").trim() + "\n" : "";
 }
 
 function currentNoteMarkdown() {
