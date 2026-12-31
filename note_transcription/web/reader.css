@@ -9,6 +9,9 @@
   color: var(--muted);
   font: 12px/1.9 ui-monospace, Consolas, monospace;
   min-width: 44px;
+  white-space: nowrap;
+  text-align: center;
+  border-radius: 4px;
 }
 
 .note {
@@ -58,17 +61,6 @@
 
 .points li {
   margin: 6px 0;
-}
-
-.stamp {
-  color: var(--link);
-  text-decoration: none;
-  font-size: 13px;
-  white-space: nowrap;
-}
-
-.stamp:hover {
-  text-decoration: underline;
 }
 
 .empty {
@@ -526,6 +518,7 @@ html[lang="en"] #view p.note-summary::before { content: "Summary"; text-transfor
 #view a.stamp {
   position: relative;
   display: inline-flex;
+  white-space: nowrap;
   align-items: center;
   margin: 0 2px;
   padding: 1px 7px 1px 6px;
@@ -557,10 +550,19 @@ html[lang="en"] #view p.note-summary::before { content: "Summary"; text-transfor
   text-decoration: none;
 }
 
+#view a.stamp:focus {
+  background: #c6defe;
+  color: #123b7a;
+}
+
 #view a.stamp:focus-visible {
-  outline: 2px solid var(--link);
+  outline: 2px solid var(--ink);
   outline-offset: 2px;
-  background: #d5e6fc;
+}
+
+#view a.stamp:active {
+  background: #9fc7fb;
+  transition: none;
 }
 
 #view a.stamp::after {
@@ -583,6 +585,7 @@ html[lang="en"] #view p.note-summary::before { content: "Summary"; text-transfor
 }
 
 @media (prefers-reduced-motion: no-preference) {
+  #view a.stamp, .clock { transition: background-color 120ms ease-out, color 120ms ease-out; }
   #view a.stamp::after { transition: opacity 120ms ease; }
 }
 

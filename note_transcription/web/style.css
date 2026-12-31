@@ -18,18 +18,22 @@
 #lines .word {
   display: inline;
   border: 0;
-  padding: 0 1px;
+  border-radius: 3px;
+  max-width: 100%;
+  padding: 0 2px;
   margin: 0;
   font: inherit;
   color: inherit;
   background: transparent;
+  transition: none;
   cursor: pointer;
 }
 
-#lines .word:hover, #lines .word:focus-visible, #lines .word.on {
+#lines .word:hover { background: #cfe3ff; }
+
+#lines .word.on, #lines li.on .clock {
   background: var(--accent);
   color: #fff;
-  border-radius: 3px;
 }
 
 * {
@@ -1035,6 +1039,8 @@ details.run[open] > summary::before, #source[open] summary::after {
 
 #lines li {
   display: flex;
+  align-items: baseline;
+  overflow-wrap: anywhere;
   gap: 10px;
   padding: 4px 6px;
   border-radius: 5px;
@@ -1050,13 +1056,22 @@ details.run[open] > summary::before, #source[open] summary::after {
   background: var(--wash);
 }
 
-#lines mark {
+#lines mark, .history-meta mark, #index-list mark {
   background: #ffe9a8;
-  border-radius: 3px;
+  color: #513300;
+  text-decoration: underline 2px #925400;
+  text-underline-offset: 2px;
+  border-radius: 2px;
+}
+
+#lines .word.on mark {
+  background: transparent;
+  color: inherit;
+  text-decoration-color: #ffdb74;
 }
 
 #lines li.on {
-  background: #fff3c4;
+  background: var(--accent-soft);
   transition: background-color 120ms ease-in;
 }
 
@@ -1066,7 +1081,11 @@ details.run[open] > summary::before, #source[open] summary::after {
   }
 }
 
+#lines :focus-visible {
+  outline: 2px solid var(--ink);
+  outline-offset: -1px;
+}
+
 #lines li:focus-visible {
-  outline: 2px solid var(--link);
   outline-offset: -2px;
 }

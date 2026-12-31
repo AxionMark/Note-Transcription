@@ -197,10 +197,13 @@ function render(term) {
     const stamp = document.createElement("b");
     stamp.className = "clock";
     stamp.textContent = clock(unit.start);
-    li.append(stamp, ...wordNodes(unit, needle));
+    const text = document.createElement("span");
+    text.append(...wordNodes(unit, needle));
+    li.append(stamp, text);
     li.addEventListener("click", () => seek(unit));
     li.addEventListener("keydown", (event) => {
       if (event.key === "Enter" || event.key === " ") {
+        if (event.target !== li) return; // 让词按钮按自己的时间跳转
         event.preventDefault();
         seek(unit);
       } else if (event.key === "ArrowDown" || event.key === "ArrowUp") {
@@ -389,7 +392,8 @@ function follow(at) {
   });
   if (!active) return;
   active.classList.add("on");
-  if (following && source && source.open) scrollLineIntoViewOnly(active);
+  // 键盘浏览原文时，避免播放跟随把焦点滚出视野。
+  if (following && source && source.open && !lines.querySelector(":focus-visible")) scrollLineIntoViewOnly(active);
   return active;
 }
 

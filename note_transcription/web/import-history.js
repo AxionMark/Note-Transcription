@@ -397,7 +397,10 @@ function filterHistory(term) {
     group.querySelectorAll(".history-item").forEach((item) => {
       const show = !needle || (item.dataset.search || item.textContent.toLowerCase()).includes(needle);
       item.hidden = !show;
-      if (show) groupVisible += 1;
+      if (show) {
+        highlightTitle(item, needle);
+        groupVisible += 1;
+      }
     });
     group.hidden = groupVisible === 0;
     visible += groupVisible;
