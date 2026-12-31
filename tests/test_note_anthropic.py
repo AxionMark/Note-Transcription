@@ -11,12 +11,12 @@ import unittest
 from contextlib import redirect_stderr, redirect_stdout
 from http.server import BaseHTTPRequestHandler
 from pathlib import Path
-from unittest import mock
 
 from note_transcription.cli import main
 from note_transcription.note import NOTE_FILE
 from note_transcription.storage import open_project
 from tests.http_support import start_server, stop_server
+from tests.provider_support import isolate_providers
 
 TEST_KEY = "sk-ant-fake-local-test-key-9876543210"
 
@@ -29,9 +29,6 @@ class FakeAnthropic:
         self.error = {"type": "error", "error": {"type": "invalid_request_error", "message": "模拟服务商故障"}}
 
 
-FAKE = FakeAnthropic()
-
-
 class Handler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
 
@@ -41,7 +38,7 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self) -> None:  # noqa: N802 - 方法名由 BaseHTTPRequestHandler 规定
         body = self.rfile.read(int(self.headers["Content-Length"]))
         payload = json.loads(body.decode("utf-8"))
-        FAKE.requests.append(
+        self.server.fake.requests.append(
             {
                 "path": self.path,
                 "key": self.headers.get("x-api-key"),
@@ -50,8 +47,8 @@ class Handler(BaseHTTPRequestHandler):
                 "payload": payload,
             }
         )
-        if FAKE.status != 200:
-            self._respond(FAKE.status, FAKE.error)
+        if self.server.fake.status != 200:
+            self._respond(self.server.fake.status, self.server.fake.error)
             return
         self._respond(
             200,
@@ -60,7 +57,7 @@ class Handler(BaseHTTPRequestHandler):
                 "type": "message",
                 "role": "assistant",
                 "model": payload.get("model", ""),
-                "content": [{"type": "text", "text": FAKE.reply}],
+                "content": [{"type": "text", "text": self.server.fake.reply}],
                 "stop_reason": "end_turn",
             },
         )
@@ -76,12 +73,12 @@ class Handler(BaseHTTPRequestHandler):
 
 class AnthropicNoteTest(unittest.TestCase):
     def setUp(self) -> None:
-        global FAKE
-        FAKE = FakeAnthropic()
+        self.fake = FakeAnthropic()
         self.tmp = Path(tempfile.mkdtemp(prefix="nt-note-ant-"))
         self.addCleanup(shutil.rmtree, self.tmp, True)
         self.server, self.server_thread = start_server(Handler)
         self.addCleanup(stop_server, self.server, self.server_thread)
+        self.server.fake = self.fake
         self.base_url = f"http://127.0.0.1:{self.server.server_address[1]}/v1"
 
         self.video = self.tmp / "讲座.mp4"
@@ -102,22 +99,10 @@ class AnthropicNoteTest(unittest.TestCase):
             {"schema_version": 1, "id": self.project.root.name, "source": {"path": str(self.video)}}
         )
 
-        environ = mock.patch.dict(
-            "os.environ",
-            {
-                "NT_LLM_PROVIDER": "anthropic",
-                "NT_LLM_BASE_URL": self.base_url,
-                "NT_LLM_API_KEY": TEST_KEY,
-            },
-            clear=False,
+        isolate_providers(
+            self, self.tmp / "空目录", NT_LLM_PROVIDER="anthropic",
+            NT_LLM_BASE_URL=self.base_url, NT_LLM_API_KEY=TEST_KEY,
         )
-        environ.start()
-        self.addCleanup(environ.stop)
-        for name in ("NT_LLM_MODEL", "ANTHROPIC_API_KEY", "NT_ASR_API_KEY", "SILICONFLOW_API_KEY"):
-            os.environ.pop(name, None)
-        cwd_patch = mock.patch("note_transcription.config.Path.cwd", return_value=self.tmp / "空目录")
-        cwd_patch.start()
-        self.addCleanup(cwd_patch.stop)
 
     def cli(self, *args: str) -> tuple[int, str]:
         out, err = io.StringIO(), io.StringIO()
@@ -129,7 +114,7 @@ class AnthropicNoteTest(unittest.TestCase):
         return (self.project.root / NOTE_FILE).read_text(encoding="utf-8")
 
     def test_note_uses_anthropic_messages_protocol(self):
-        FAKE.reply = "- 选型看团队熟悉度 [seg:1]\n- 部署先容器化 [seg:2]"
+        self.fake.reply = "- 选型看团队熟悉度 [seg:1]\n- 部署先容器化 [seg:2]"
         code, text = self.cli("note")
         self.assertEqual(code, 0, text)
         note = self.read_note()
@@ -137,7 +122,7 @@ class AnthropicNoteTest(unittest.TestCase):
         self.assertIn("[00:25](#seg-2)", note)
         self.assertNotIn("[seg:", note)
 
-        request = FAKE.requests[0]
+        request = self.fake.requests[0]
         self.assertEqual(request["path"], "/v1/messages")
         self.assertEqual(request["key"], TEST_KEY)
         self.assertEqual(request["version"], "2023-06-01")
@@ -154,12 +139,12 @@ class AnthropicNoteTest(unittest.TestCase):
         self.assertIn("claude-sonnet-5-6", text)
         self.assertIn("/v1/messages", text)
         self.assertIn("只出计划，没有联网", text)
-        self.assertEqual(FAKE.requests, [])
+        self.assertEqual(self.fake.requests, [])
 
     def test_service_error_keeps_existing_note_and_hides_key(self):
         (self.project.root / NOTE_FILE).write_text("旧笔记 [00:00](#seg-1)\n", encoding="utf-8")
         before = self.read_note()
-        FAKE.status = 400
+        self.fake.status = 400
         code, text = self.cli("note", "--force")
         self.assertEqual(code, 2)
         self.assertIn("笔记生成失败", text)
@@ -173,7 +158,7 @@ class AnthropicNoteTest(unittest.TestCase):
         self.assertEqual(code, 2)
         self.assertIn("NT_LLM_PROVIDER", text)
         self.assertIn("anthropic", text)
-        self.assertEqual(FAKE.requests, [])
+        self.assertEqual(self.fake.requests, [])
 
 
 if __name__ == "__main__":

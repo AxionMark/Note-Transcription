@@ -10,12 +10,12 @@ import unittest
 from contextlib import redirect_stderr, redirect_stdout
 from http.server import BaseHTTPRequestHandler
 from pathlib import Path
-from unittest import mock
 
 from note_transcription.cli import main
 from note_transcription.storage import open_project
 from note_transcription.note import NOTE_FILE
 from tests.http_support import start_server, stop_server
+from tests.provider_support import isolate_providers
 
 TEST_KEY = "sk-fake-local-test-key-9876543210"
 
@@ -24,12 +24,12 @@ class NoteHarness(unittest.TestCase):
     """造一个已转写好的项目目录，用真实 HTTP 服务器收 chat/completions 请求。"""
 
     def setUp(self) -> None:
-        global FAKE
-        FAKE = FakeLlm()
+        self.fake = FakeLlm()
         self.tmp = Path(tempfile.mkdtemp(prefix="nt-note-"))
         self.addCleanup(shutil.rmtree, self.tmp, True)
         self.server, self.server_thread = start_server(Handler)
         self.addCleanup(stop_server, self.server, self.server_thread)
+        self.server.fake = self.fake
         self.base_url = f"http://127.0.0.1:{self.server.server_address[1]}/v1"
 
         self.video = self.tmp / "讲座.mp4"
@@ -45,18 +45,10 @@ class NoteHarness(unittest.TestCase):
             {"schema_version": 1, "id": self.project.root.name, "source": {"path": str(self.video)}}
         )
 
-        self.environ = mock.patch.dict(
-            "os.environ",
-            {"NT_LLM_BASE_URL": self.base_url, "NT_LLM_API_KEY": TEST_KEY},
-            clear=False,
+        isolate_providers(
+            self, self.tmp / "空目录",
+            NT_LLM_BASE_URL=self.base_url, NT_LLM_API_KEY=TEST_KEY,
         )
-        self.environ.start()
-        self.addCleanup(self.environ.stop)
-        for name in ("NT_ASR_API_KEY", "SILICONFLOW_API_KEY"):
-            os_environ_pop(name)
-        cwd_patch = mock.patch("note_transcription.config.Path.cwd", return_value=self.tmp / "空目录")
-        cwd_patch.start()
-        self.addCleanup(cwd_patch.stop)
 
     def write_transcript(self, segments: list[dict]) -> None:
         self.project.write_json(
@@ -74,20 +66,11 @@ class NoteHarness(unittest.TestCase):
         return (self.project.root / NOTE_FILE).read_text(encoding="utf-8")
 
 
-def os_environ_pop(name: str) -> None:
-    import os
-
-    os.environ.pop(name, None)
-
-
 class FakeLlm:
     def __init__(self) -> None:
         self.requests: list[dict] = []
         self.reply: str = "- 选型先看团队熟悉度 [seg:1]"
         self.status: int = 200
-
-
-FAKE = FakeLlm()
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -98,18 +81,18 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_POST(self) -> None:  # noqa: N802 - 方法名由 BaseHTTPRequestHandler 规定
         body = self.rfile.read(int(self.headers["Content-Length"]))
-        FAKE.requests.append(
+        self.server.fake.requests.append(
             {
                 "path": self.path,
                 "auth": self.headers.get("Authorization"),
                 "payload": json.loads(body.decode("utf-8")),
             }
         )
-        if FAKE.status != 200:
-            self._respond(FAKE.status, {"message": "模拟服务商故障"})
+        if self.server.fake.status != 200:
+            self._respond(self.server.fake.status, {"message": "模拟服务商故障"})
             return
         raw = json.dumps(
-            {"choices": [{"message": {"content": FAKE.reply}, "finish_reason": "stop"}]},
+            {"choices": [{"message": {"content": self.server.fake.reply}, "finish_reason": "stop"}]},
             ensure_ascii=False,
         ).encode("utf-8")
         self.send_response(200)
@@ -133,11 +116,11 @@ class NoteTest(NoteHarness):
         self.assertEqual(code, 0, text)
         self.assertIn("只出计划，没有联网", text)
         self.assertIn("/chat/completions", text)
-        self.assertEqual(FAKE.requests, [])
+        self.assertEqual(self.fake.requests, [])
         self.assertFalse((self.project.root / NOTE_FILE).exists())
 
     def test_two_segments_in_the_same_minute_get_different_times(self):
-        FAKE.reply = "- 选型看团队熟悉度 [seg:1]\n- 部署先容器化 [seg:2]"
+        self.fake.reply = "- 选型看团队熟悉度 [seg:1]\n- 部署先容器化 [seg:2]"
         code, text = self.cli("note")
         self.assertEqual(code, 0, text)
         note = self.read_note()
@@ -148,14 +131,14 @@ class NoteTest(NoteHarness):
     def test_program_time_wins_even_when_model_adds_its_own(self):
         # 提示词已禁止模型自己写时间戳；真写了也不删——那可能是正文里的合法内容。
         # 这里保证的是：可点击标记始终由程序按片段起点生成。
-        FAKE.reply = "- 结论 [seg:1]（07:13）"
+        self.fake.reply = "- 结论 [seg:1]（07:13）"
         self.assertEqual(self.cli("note")[0], 0)
         note = self.read_note()
         self.assertIn("[00:00](#seg-1)", note)
         self.assertNotIn("[seg:", note)
 
     def test_unknown_reference_is_dropped_but_note_survives(self):
-        FAKE.reply = "- 靠谱 [seg:1]\n- 幻觉 [seg:7]"
+        self.fake.reply = "- 靠谱 [seg:1]\n- 幻觉 [seg:7]"
         code, text = self.cli("note")
         self.assertEqual(code, 0, text)
         note = self.read_note()
@@ -164,7 +147,7 @@ class NoteTest(NoteHarness):
         self.assertIn("不存在的片段 7", text)
 
     def test_markdown_fence_is_removed(self):
-        FAKE.reply = "```markdown\n- 选型 [seg:1]\n```"
+        self.fake.reply = "```markdown\n- 选型 [seg:1]\n```"
         self.assertEqual(self.cli("note")[0], 0)
         note = self.read_note()
         self.assertNotIn("```", note)
@@ -180,7 +163,7 @@ class NoteTest(NoteHarness):
 
     def test_prompt_numbers_every_segment(self):
         self.assertEqual(self.cli("note")[0], 0)
-        messages = FAKE.requests[0]["payload"]["messages"]
+        messages = self.fake.requests[0]["payload"]["messages"]
         user = messages[-1]["content"]
         self.assertIn("[seg:1] 00:00 第一段讲选型", user)
         self.assertIn("[seg:2] 00:25 第二段讲部署", user)
@@ -190,7 +173,7 @@ class NoteTest(NoteHarness):
         before = self.read_note()
         transcript_before = self.project.read_json("transcript.json")
 
-        FAKE.status = 500
+        self.fake.status = 500
         code, text = self.cli("note", "--force")
         self.assertEqual(code, 2)
         self.assertIn("笔记生成失败", text)
@@ -203,7 +186,7 @@ class NoteTest(NoteHarness):
         self.assertEqual(code, 0, text)
         self.assertNotIn(TEST_KEY, text)
         self.assertNotIn(TEST_KEY, self.read_note())
-        self.assertEqual(FAKE.requests[0]["auth"], f"Bearer {TEST_KEY}")
+        self.assertEqual(self.fake.requests[0]["auth"], f"Bearer {TEST_KEY}")
         for path in self.project.root.iterdir():
             if path.is_file():
                 self.assertNotIn(TEST_KEY, path.read_text(encoding="utf-8", errors="ignore"))
@@ -215,21 +198,21 @@ class NoteTest(NoteHarness):
         self.assertIn("nt transcribe", text)
 
     def test_existing_note_not_overwritten_without_force(self):
-        FAKE.reply = "- 第一版 [seg:1]"
+        self.fake.reply = "- 第一版 [seg:1]"
         self.assertEqual(self.cli("note")[0], 0)
         first = self.read_note()
-        FAKE.reply = "- 第二版 [seg:1]"
+        self.fake.reply = "- 第二版 [seg:1]"
         code, text = self.cli("note")
         self.assertEqual(code, 2)
         self.assertIn("--force", text)
         self.assertEqual(self.read_note(), first)
-        self.assertEqual(len(FAKE.requests), 1, "拒绝重写时不该先花钱")
+        self.assertEqual(len(self.fake.requests), 1, "拒绝重写时不该先花钱")
 
     def test_forced_regeneration_backs_up_current_note_before_overwrite(self):
         self.assertEqual(self.cli("note")[0], 0)
         edited = "# 用户改过的笔记\n\n- 手工补充的重点\n"
         (self.project.root / NOTE_FILE).write_text(edited, encoding="utf-8")
-        FAKE.reply = "- 重新生成的第二版 [seg:1]"
+        self.fake.reply = "- 重新生成的第二版 [seg:1]"
 
         self.assertEqual(self.cli("note", "--force")[0], 0)
         backup = self.project.root / "note.prev.md"
@@ -237,8 +220,8 @@ class NoteTest(NoteHarness):
         self.assertEqual(backup.read_text(encoding="utf-8"), edited)
         self.assertIn("重新生成的第二版", self.read_note())
 
-        FAKE.status = 500
-        FAKE.reply = "- 不应写入 [seg:1]"
+        self.fake.status = 500
+        self.fake.reply = "- 不应写入 [seg:1]"
         self.assertEqual(self.cli("note", "--force")[0], 2)
         self.assertEqual(backup.read_text(encoding="utf-8"), edited, "生成失败时旧备份不能被半成品覆盖")
 
@@ -274,7 +257,7 @@ class SentenceUnitNoteTest(NoteHarness):
 
     def test_prompt_numbers_sentences_not_chunks(self):
         self.assertEqual(self.cli("note")[0], 0)
-        user = FAKE.requests[0]["payload"]["messages"][-1]["content"]
+        user = self.fake.requests[0]["payload"]["messages"][-1]["content"]
         self.assertIn("以下是视频转写句子", user)
         self.assertIn("[seg:1] 00:00 第一句讲选型。", user)
         self.assertIn("[seg:2] 00:12 第二句讲部署。", user)
@@ -282,7 +265,7 @@ class SentenceUnitNoteTest(NoteHarness):
         self.assertNotIn("第一句讲选型。第二句讲部署。", user, "整段文本又被塞回了一行")
 
     def test_stamps_point_at_sentence_starts(self):
-        FAKE.reply = "- 选型看团队熟悉度 [seg:1]\n- 部署先容器化 [seg:3]\n- 幻觉 [seg:9]"
+        self.fake.reply = "- 选型看团队熟悉度 [seg:1]\n- 部署先容器化 [seg:3]\n- 幻觉 [seg:9]"
         code, text = self.cli("note")
         self.assertEqual(code, 0, text)
         note = self.read_note()
@@ -300,7 +283,7 @@ class SentenceUnitNoteTest(NoteHarness):
                 {"index": 2, "start": 25.0, "end": 48.0, "duration": 23.0, "text": "第二段讲部署"},
             ]
         )
-        FAKE.reply = "- 选型看团队熟悉度 [seg:1]\n- 部署先容器化 [seg:2]"
+        self.fake.reply = "- 选型看团队熟悉度 [seg:1]\n- 部署先容器化 [seg:2]"
         self.assertEqual(self.cli("note")[0], 0)
         note = self.read_note()
         self.assertIn("[00:00](#seg-1)", note)

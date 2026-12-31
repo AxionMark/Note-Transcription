@@ -20,15 +20,19 @@ from pathlib import Path
 from note_transcription import i18n, jobs, workbench
 from note_transcription.cli import main
 from note_transcription.storage import open_project
-from tests.test_transcribe import TEST_KEY, make_video
+from tests.transcribe_support import TEST_KEY, make_video
+from tests.provider_support import isolate_providers
 from tests.http_support import start_server, stop_server
 
 
 class JobTest(unittest.TestCase):
     def setUp(self) -> None:
-        workbench.REGISTRY = jobs.Registry()
+        registry = mock.patch.object(workbench, "REGISTRY", jobs.Registry())
+        registry.start()
+        self.addCleanup(registry.stop)
         self.tmp = Path(tempfile.mkdtemp(prefix="nt-job-"))
         self.addCleanup(shutil.rmtree, self.tmp, True)
+        isolate_providers(self, self.tmp / "空目录")
         self.video = self.tmp / "讲座.mp4"
         make_video(self.video, loud=3, quiet=1, rounds=1)
         self.run_cli("import")
