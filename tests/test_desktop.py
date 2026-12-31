@@ -12,7 +12,6 @@ import socket
 import tempfile
 import threading
 import unittest
-import urllib.error
 import urllib.request
 from contextlib import redirect_stdout
 from io import StringIO
@@ -21,7 +20,7 @@ from unittest import mock
 
 from note_transcription import desktop, storage, tools, workbench
 from note_transcription.storage import Project
-from tests.http_support import start_server, stop_server
+from tests.http_support import fetch, start_server, stop_server
 
 PROJECT = "a3b5ecfd27bf"
 FAKE_TOOL = "nt-fake-tool"
@@ -67,12 +66,8 @@ class DesktopCase(unittest.TestCase):
         request = urllib.request.Request(
             self.session.url.rstrip("/") + path, method=method, headers=headers or {}
         )
-        try:
-            with urllib.request.urlopen(request, timeout=10) as reply:
-                return reply.status, reply.read().decode("utf-8")
-        except urllib.error.HTTPError as exc:
-            with exc:
-                return exc.code, exc.read().decode("utf-8")
+        status, _, body = fetch(request, timeout=10)
+        return status, body.decode("utf-8")
 
 
 class RunFileTest(DesktopCase):
@@ -336,22 +331,13 @@ def _quit_token(body: str) -> str:
 def _post_quit(url: str, token: str) -> tuple[int, str]:
     request = urllib.request.Request(url.rstrip("/") + "/quit", method="POST")
     request.add_header("X-NT-Token", token)
-    try:
-        with urllib.request.urlopen(request, timeout=10) as reply:
-            return reply.status, reply.read().decode("utf-8")
-    except urllib.error.HTTPError as exc:
-        with exc:
-            return exc.code, exc.read().decode("utf-8")
+    status, _, body = fetch(request, timeout=10)
+    return status, body.decode("utf-8")
 
 
 def _fetch(url: str, method: str = "GET") -> str:
     request = urllib.request.Request(url, method=method)
-    try:
-        with urllib.request.urlopen(request, timeout=10) as reply:
-            return reply.read().decode("utf-8")
-    except urllib.error.HTTPError as exc:
-        with exc:
-            return exc.read().decode("utf-8")
+    return fetch(request, timeout=10)[2].decode("utf-8")
 
 
 def _wait_for_record(record: Path, timeout: float = 10.0) -> dict:

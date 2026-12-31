@@ -3,21 +3,12 @@
 from __future__ import annotations
 
 import json
-import os
-import shutil
-import tempfile
-import urllib.error
-import urllib.request
-import unittest
 from http.server import BaseHTTPRequestHandler
-from pathlib import Path
 
-from note_transcription import workbench
 from note_transcription.storage import open_project, project_id
-from unittest import mock
 from tests.http_support import start_server, stop_server
+from tests.settings_support import SettingsCase
 
-CSRF = {"Content-Type": "application/json", "X-NT-Settings": "1"}
 LLM_KEY = "sk-trans-test-key-abcdef7788"
 S1 = "Source sentence alpha"
 S2 = "Source sentence beta"
@@ -71,17 +62,9 @@ class FakeLlm:
         stop_server(self.server, self.thread)
 
 
-class TranslateTest(unittest.TestCase):
+class TranslateTest(SettingsCase):
     def setUp(self) -> None:
-        self.data_dir = Path(tempfile.mkdtemp(prefix="nt33-data-"))
-        self.cwd_dir = Path(tempfile.mkdtemp(prefix="nt33-cwd-"))
-        self._old_env = os.environ.copy()
-        self._cwd_patch = mock.patch('note_transcription.config.Path.cwd', return_value=self.cwd_dir)
-        self._cwd_patch.start()
-        for name in list(os.environ):
-            if name.startswith(("NT_ASR", "NT_LLM")) or name in ("SILICONFLOW_API_KEY", "ANTHROPIC_API_KEY"):
-                os.environ.pop(name, None)
-
+        super().setUp()
         src = self.cwd_dir / "翻译验收视频.mp4"
         src.write_bytes(b"fake-video")
         self.pid = project_id(src.resolve())
@@ -107,9 +90,8 @@ class TranslateTest(unittest.TestCase):
         }
         self.project.write_json("transcript.json", self.tr)
         self.llm = FakeLlm()
+        self.addCleanup(self.llm.close)
         self.set_openai_env()
-        self.server, self.thread = start_server(workbench.make_handler(self.data_dir))
-        self.base = f"http://127.0.0.1:{self.server.server_address[1]}"
 
     def set_openai_env(self, with_key: bool = True) -> None:
         lines = ["NT_LLM_PROVIDER=openai", f"NT_LLM_BASE_URL={self.llm.base_url}", "NT_LLM_MODEL=trans-model-33"]
@@ -117,31 +99,8 @@ class TranslateTest(unittest.TestCase):
             lines.append(f"NT_LLM_API_KEY={LLM_KEY}")
         (self.data_dir / ".env").write_text("\n".join(lines) + "\n", encoding="utf-8")
 
-    def tearDown(self) -> None:
-        stop_server(self.server, self.thread)
-        self.llm.close()
-        self._cwd_patch.stop()
-        os.environ.clear()
-        os.environ.update(self._old_env)
-        shutil.rmtree(self.data_dir, ignore_errors=True)
-        shutil.rmtree(self.cwd_dir, ignore_errors=True)
-
     def get_json(self, path: str) -> dict:
-        with urllib.request.urlopen(self.base + path, timeout=30) as r:
-            return json.loads(r.read().decode("utf-8"))
-
-    def post_json(self, path: str, payload: dict, headers: dict | None = None) -> tuple[int, dict]:
-        req = urllib.request.Request(self.base + path, data=json.dumps(payload).encode(), headers=headers if headers is not None else CSRF, method="POST")
-        try:
-            with urllib.request.urlopen(req, timeout=30) as r:
-                return r.status, json.loads(r.read().decode("utf-8"))
-        except urllib.error.HTTPError as exc:
-            raw = exc.read().decode("utf-8")
-            exc.close()
-            try:
-                return exc.code, json.loads(raw)
-            except ValueError:
-                return exc.code, {'message': raw}
+        return json.loads(self.get(path))
 
     def test_preview_local_only_and_no_key_leak_and_missing_config_zero_send(self):
         preview = self.get_json(f"/api/{self.pid}/translate-preview?target=en")
@@ -224,7 +183,7 @@ class TranslateTest(unittest.TestCase):
         for p in self.data_dir.rglob("*"):
             if p.is_file():
                 self.assertNotIn("Alpha 译文", p.read_text(encoding="utf-8", errors="ignore"))
-        export_text = urllib.request.urlopen(f"{self.base}/export/{self.pid}").read().decode("utf-8")
+        export_text = self.get(f"/export/{self.pid}")
         self.assertEqual(export_text, (self.project.root / "note.md").read_text(encoding="utf-8"))
 
     def test_incomplete_and_bad_json_not_returned_as_partial_and_retry_succeeds(self):
@@ -286,12 +245,9 @@ class TranslateTest(unittest.TestCase):
         self.assertTrue(res["ok"], res)
         self.assertEqual(res["translations"], {"seg1": "Chunk one", "seg3": "Chunk three"})
 
-        with urllib.request.urlopen(self.base + f"/p/{self.pid}") as r:
-            zh = r.read().decode("utf-8")
+        zh = self.get(f"/p/{self.pid}")
         for s in ('id="cc-bilingual"', 'id="cc-trans-lang"', 'id="cc-trans-retry"', 'id="trans-confirm-dialog"', 'id="trans-line-service"', 'id="trans-confirm-cancel"', 'id="trans-confirm-ok"', "临时保留规则"):
             self.assertIn(s, zh)
-        req = urllib.request.Request(self.base + f"/p/{self.pid}", headers={"Cookie": "nt-lang=en"})
-        with urllib.request.urlopen(req) as r:
-            en = r.read().decode("utf-8")
+        en = self.get(f"/p/{self.pid}", "en")
         for s in ("Translated captions", "Caption language", "Retry translation", "Temporary retention", "Possible cost"):
             self.assertIn(s, en)

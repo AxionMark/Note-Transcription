@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 
 from note_transcription.note import NOTE_FILE
-from tests.test_note_edit import NOTE, NoteEditTest
+from tests.note_edit_support import NOTE, NoteEditTest
 
 
 class AutosaveRevTest(NoteEditTest):

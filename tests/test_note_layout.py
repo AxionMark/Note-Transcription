@@ -6,7 +6,7 @@ import re
 
 from note_transcription import workbench
 from note_transcription.note import NOTE_FILE
-from tests.test_note_edit import NOTE, NoteEditTest
+from tests.note_edit_support import NOTE, NoteEditTest
 
 
 def view_fragment(page: str) -> str:

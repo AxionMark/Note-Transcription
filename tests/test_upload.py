@@ -5,14 +5,14 @@ from __future__ import annotations
 import http.client
 import json
 import socket
-import urllib.error
 import urllib.parse
 import urllib.request
 from pathlib import Path
 
 from note_transcription import i18n, workbench
 from note_transcription.storage import UPLOAD_SUBDIR, project_id
-from tests.test_jobs import JobTest
+from tests.http_support import fetch
+from tests.jobs_support import JobTest
 
 
 class UploadTest(JobTest):
@@ -24,13 +24,8 @@ class UploadTest(JobTest):
             headers={"X-File-Name": urllib.parse.quote(name), **(headers or {})},
             method="POST",
         )
-        try:
-            with urllib.request.urlopen(request, timeout=60) as reply:
-                return reply.status, reply.read().decode("utf-8")
-        except urllib.error.HTTPError as exc:
-            text = exc.read().decode("utf-8")
-            exc.close()
-            return exc.code, text
+        status, _, data = fetch(request, timeout=60)
+        return status, data.decode("utf-8")
 
     def uploads(self) -> list[Path]:
         folder = self.tmp / UPLOAD_SUBDIR

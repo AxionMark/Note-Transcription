@@ -15,8 +15,8 @@ import urllib.error
 import urllib.request
 
 from note_transcription import i18n, jobs, pipeline, workbench
-from tests.test_jobs import JobTest
-from tests.test_workbench import PROJECT, SEGMENTS, SENTENCE_SEGMENTS, WorkbenchTest
+from tests.jobs_support import JobTest
+from tests.workbench_support import PROJECT, SEGMENTS, SENTENCE_SEGMENTS, WorkbenchTest
 
 SOURCE_KEYS = re.compile(r"[\"']([a-z][a-z0-9_]*(?:\.[a-z0-9_]+)+)[\"']")
 GROUPS = {key.split(".")[0] for key in i18n.COPY}
@@ -141,16 +141,16 @@ class WorkbenchLanguageTest(WorkbenchTest):
         try:
             reply = client.open(request, timeout=10)
         except urllib.error.HTTPError as exc:
-            return exc, jar
+            with exc:
+                return exc.code, exc.headers, jar
         self.fail(f"应该停在 303，实际 {reply.status}")
 
     def test_lang_route_remembers_the_choice(self):
-        exc, jar = self.lang_switch("en")
-        self.assertEqual(exc.code, 303)
-        self.assertIn(f"{i18n.COOKIE}=en", exc.headers["Set-Cookie"])
-        self.assertIn("Path=/", exc.headers["Set-Cookie"])
-        self.assertEqual(exc.headers["Location"], "/")
-        exc.close()
+        status, headers, jar = self.lang_switch("en")
+        self.assertEqual(status, 303)
+        self.assertIn(f"{i18n.COOKIE}=en", headers["Set-Cookie"])
+        self.assertIn("Path=/", headers["Set-Cookie"])
+        self.assertEqual(headers["Location"], "/")
         self.assertIn("nt-lang=en", [f"{c.name}={c.value}" for c in jar])
         # 同一个会话接着刷新，页面还是英文——这就是「设置语言后刷新仍保持选择」
         following = opener()[0]
@@ -160,9 +160,8 @@ class WorkbenchLanguageTest(WorkbenchTest):
                 self.assertIn("My notes", reply.read().decode("utf-8"))
 
     def test_lang_route_returns_where_the_user_came_from(self):
-        exc, _ = self.lang_switch("zh", referer=self.base + f"/p/{PROJECT}")
-        self.assertEqual(exc.headers["Location"], f"/p/{PROJECT}")
-        exc.close()
+        _, headers, _ = self.lang_switch("zh", referer=self.base + f"/p/{PROJECT}")
+        self.assertEqual(headers["Location"], f"/p/{PROJECT}")
 
     def test_lang_route_only_bounces_to_its_own_pages(self):
         # Referer 里的路径要能回跳，但别人的地址、别的路径、反斜杠花招都不认
@@ -174,14 +173,12 @@ class WorkbenchLanguageTest(WorkbenchTest):
             self.base + "/export/" + PROJECT,
         ):
             with self.subTest(referer=referer):
-                exc, _ = self.lang_switch("en", referer=referer)
-                self.assertEqual(exc.headers["Location"], "/")
-                exc.close()
+                _, headers, _ = self.lang_switch("en", referer=referer)
+                self.assertEqual(headers["Location"], "/")
 
     def test_unknown_language_code_falls_back_to_chinese(self):
-        exc, _ = self.lang_switch("de")
-        self.assertIn(f"{i18n.COOKIE}=zh", exc.headers["Set-Cookie"])
-        exc.close()
+        _, headers, _ = self.lang_switch("de")
+        self.assertIn(f"{i18n.COOKIE}=zh", headers["Set-Cookie"])
         self.assertIn("我的笔记", self.text("/"))
 
     def test_toggle_link_offers_the_other_language(self):

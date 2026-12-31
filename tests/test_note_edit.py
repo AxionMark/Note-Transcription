@@ -10,27 +10,7 @@ from unittest import mock
 
 from note_transcription import workbench
 from note_transcription.note import NOTE_FILE
-from tests.test_jobs import JobTest
-
-NOTE = "# 讲座笔记\n\n## 开场\n\n- 要点甲 [00:05](#seg-1)\n- 要点乙 [00:30](#seg-2)\n"
-
-
-class NoteEditTest(JobTest):
-    def setUp(self) -> None:
-        super().setUp()
-        self.pid = self.project.root.name
-        self.project.write_text(NOTE_FILE, NOTE)
-
-    def save(self, text, **extra) -> tuple[int, str]:
-        payload = json.dumps({"text": text, **extra}).encode("utf-8")
-        return self.request(f"/save/{self.pid}", payload, {"Content-Type": "application/json"})
-
-    def note(self) -> str:
-        return (self.project.root / NOTE_FILE).read_text(encoding="utf-8")
-
-    def fetch(self, path: str) -> tuple[int, dict, bytes]:
-        with urllib.request.urlopen(self.base + path, timeout=30) as reply:
-            return reply.status, dict(reply.headers), reply.read()
+from tests.note_edit_support import NoteEditTest, NOTE
 
 
 class SaveTest(NoteEditTest):

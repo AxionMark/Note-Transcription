@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from tests.test_workbench import PROJECT, SEGMENTS, WorkbenchTest
+from tests.workbench_support import PROJECT, SEGMENTS, WorkbenchTest
 
 
 class CaptionStructureTest(WorkbenchTest):

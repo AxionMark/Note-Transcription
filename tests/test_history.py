@@ -6,14 +6,13 @@ import shutil
 import subprocess
 import tempfile
 import unittest
-import urllib.error
 import urllib.request
 from datetime import datetime, timedelta
 from pathlib import Path
 
 from note_transcription import i18n, tools, workbench
 from note_transcription.storage import open_project
-from tests.http_support import start_server, stop_server
+from tests.http_support import fetch, start_server, stop_server
 
 
 class HistorySidebarTest(unittest.TestCase):
@@ -35,12 +34,7 @@ class HistorySidebarTest(unittest.TestCase):
     def get(self, path: str, lang: str = "zh") -> tuple[int, dict, bytes]:
         base = f"http://127.0.0.1:{self.running[0].server_address[1]}"
         request = urllib.request.Request(base + path, headers={"Cookie": f"nt-lang={lang}"})
-        try:
-            with urllib.request.urlopen(request, timeout=15) as reply:
-                return reply.status, dict(reply.headers), reply.read()
-        except urllib.error.HTTPError as exc:
-            with exc:
-                return exc.code, dict(exc.headers), exc.read()
+        return fetch(request, timeout=15)
 
     def text(self, path: str, lang: str = "zh") -> str:
         return self.get(path, lang)[2].decode("utf-8")

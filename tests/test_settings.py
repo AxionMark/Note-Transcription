@@ -6,81 +6,20 @@ import json
 import os
 import subprocess
 import sys
-import tempfile
-import time
-import unittest
-import urllib.error
-import urllib.request
-from http.server import BaseHTTPRequestHandler
 from pathlib import Path
 from unittest import mock
 
 from note_transcription import asr, config, workbench
 from note_transcription.storage import open_project, project_id
-from tests.http_support import start_server, stop_server
+from tests.settings_support import SettingsCase, HDRS, FakeAsrServer
 
 ROOT = Path(__file__).resolve().parent.parent
-HDRS = {"Content-Type": "application/json", "X-NT-Settings": "1"}
 SAVED_SECRET = "sk-asr-secret-roundtrip-abcdef99"
 
 
-class FakeAsrServer:
-    def __init__(self) -> None:
-        self.requests: list[dict] = []
-
-        outer = self
-
-        class Handler(BaseHTTPRequestHandler):
-            def do_POST(self):  # noqa: N802
-                length = int(self.headers.get("Content-Length") or 0)
-                body = self.rfile.read(length)
-                outer.requests.append({
-                    "path": self.path,
-                    "auth": self.headers.get("Authorization"),
-                    "content_type": self.headers.get("Content-Type"),
-                    "body": body,
-                })
-                status, payload = 200, {"text": "连接测试回包 OK"}
-                if self.path.startswith("/slow/"):
-                    time.sleep(1.2)
-                elif self.headers.get("Authorization") in {"Bearer wrong-key-xyz", "Bearer revoked-key"}:
-                    status, payload = 401, {"error": {"message": "Invalid API key provided"}}
-                elif self.path.startswith("/missing/"):
-                    status, payload = 404, {"error": {"message": "model not found"}}
-                try:
-                    raw = json.dumps(payload).encode("utf-8")
-                    self.send_response(status)
-                    self.send_header("Content-Type", "application/json")
-                    self.send_header("Content-Length", str(len(raw)))
-                    self.end_headers()
-                    self.wfile.write(raw)
-                except (BrokenPipeError, ConnectionAbortedError, OSError):
-                    pass
-
-            def log_message(self, *args):
-                pass
-
-        self.server, self.thread = start_server(Handler)
-        self.port = self.server.server_address[1]
-
-    def url(self, prefix: str = "/v1") -> str:
-        return f"http://127.0.0.1:{self.port}{prefix}"
-
-    def close(self) -> None:
-        stop_server(self.server, self.thread)
-
-
-class SettingsTest(unittest.TestCase):
+class SettingsTest(SettingsCase):
     def setUp(self) -> None:
-        self.data_dir = Path(tempfile.mkdtemp(prefix="nt26-data-"))
-        self.cwd_dir = Path(tempfile.mkdtemp(prefix="nt26-cwd-"))
-        self._old_env = os.environ.copy()
-        for name in list(os.environ):
-            if name.startswith(("NT_ASR", "NT_LLM")) or name == "SILICONFLOW_API_KEY":
-                os.environ.pop(name, None)
-        self._cwd_patch = mock.patch("note_transcription.config.Path.cwd", return_value=self.cwd_dir)
-        self._cwd_patch.start()
-
+        super().setUp()
         src = self.cwd_dir / "原视频不可改名.mp4"
         src.write_bytes(b"fake-video-container-bytes")
         self.pid = project_id(src.resolve())
@@ -94,45 +33,8 @@ class SettingsTest(unittest.TestCase):
         project.write_text("note.md", "# 笔记标题\n\n- 要点 [00:03](#seg-1)\n")
         self.project = project
         self.fake_asr = FakeAsrServer()
+        self.addCleanup(self.fake_asr.close)
 
-        self.server, self.thread = start_server(workbench.make_handler(self.data_dir))
-        self.base = f"http://127.0.0.1:{self.server.server_address[1]}"
-
-    def tearDown(self) -> None:
-        stop_server(self.server, self.thread)
-        self.fake_asr.close()
-        self._cwd_patch.stop()
-        os.environ.clear()
-        os.environ.update(self._old_env)
-        import shutil
-        shutil.rmtree(self.data_dir, ignore_errors=True)
-        shutil.rmtree(self.cwd_dir, ignore_errors=True)
-
-    def get(self, path: str, lang: str = "zh") -> str:
-        req = urllib.request.Request(self.base + path, headers={"Cookie": f"nt-lang={lang}"})
-        with urllib.request.urlopen(req, timeout=30) as reply:
-            return reply.read().decode("utf-8")
-
-    def post_json(self, path: str, payload: dict, headers: dict | None = None) -> tuple[int, dict]:
-        req = urllib.request.Request(
-            self.base + path,
-            data=json.dumps(payload).encode("utf-8"),
-            headers=headers if headers is not None else HDRS,
-            method="POST",
-        )
-        try:
-            with urllib.request.urlopen(req, timeout=30) as reply:
-                return reply.status, json.loads(reply.read().decode("utf-8"))
-        except urllib.error.HTTPError as exc:
-            raw = exc.read().decode("utf-8")
-            exc.close()
-            try:
-                return exc.code, json.loads(raw)
-            except ValueError:
-                return exc.code, {"message": raw}
-
-    def env_path(self) -> Path:
-        return self.data_dir / ".env"
 
     def test_pages_offer_settings_entry_and_panel_without_key_echo(self):
         self.env_path().write_text(f"NT_ASR_API_KEY={SAVED_SECRET}\n", encoding="utf-8")
@@ -330,14 +232,12 @@ class SettingsTest(unittest.TestCase):
         self.assertNotIn(SAVED_SECRET, json.dumps(slow))
 
         # 英文反馈同样分类正确且无密钥
-        req = urllib.request.Request(
-            self.base + "/api/settings/asr/test",
-            data=json.dumps({"baseUrl": base, "model": "m1", "apiKey": "wrong-key-xyz"}).encode(),
+        status, en_auth = self.post_json(
+            "/api/settings/asr/test",
+            {"baseUrl": base, "model": "m1", "apiKey": "wrong-key-xyz"},
             headers={**HDRS, "Cookie": "nt-lang=en"},
-            method="POST",
         )
-        with urllib.request.urlopen(req, timeout=30) as reply:
-            en_auth = json.loads(reply.read().decode())
+        self.assertEqual(status, 200)
         self.assertEqual(en_auth["kind"], "auth")
         self.assertIn("Authentication failed", en_auth["message"])
 
@@ -358,9 +258,7 @@ class SettingsTest(unittest.TestCase):
         })[1]["ok"])
 
         # 重启工作台 HTTP 服务：新实例读到同一份配置
-        stop_server(self.server, self.thread)
-        self.server, self.thread = start_server(workbench.make_handler(self.data_dir))
-        self.base = f"http://127.0.0.1:{self.server.server_address[1]}"
+        self.restart()
         page = self.get(f"/p/{self.pid}")
         self.assertIn(base_url, page)
         self.assertNotIn(SAVED_SECRET, page)
@@ -378,7 +276,7 @@ class SettingsTest(unittest.TestCase):
             "text = asr.transcribe(p, k, audio, fn, ct, attempts=1)\n"
             "print(json.dumps({'base': p.base_url, 'model': p.model, 'text': text, 'llm': config.load_llm_provider(d).model}))\n"
         )
-        clean_env = {k: v for k, v in self._old_env.items() if not k.startswith(("NT_ASR", "NT_LLM")) and k != "SILICONFLOW_API_KEY"}
+        clean_env = os.environ.copy()
         clean_env.update({
             "NT_DATA_DIR": str(self.data_dir),
             "PYTHONPATH": str(ROOT),

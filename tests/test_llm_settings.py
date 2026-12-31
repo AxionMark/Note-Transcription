@@ -4,101 +4,24 @@ from __future__ import annotations
 
 import json
 import os
-import shutil
 import subprocess
 import sys
-import tempfile
-import time
-import urllib.error
-import urllib.request
-import unittest
-from http.server import BaseHTTPRequestHandler
 from pathlib import Path
 from unittest import mock
 
-from note_transcription import config, note, workbench
+from note_transcription import config, workbench
 from note_transcription.storage import open_project, project_id
-from tests.http_support import start_server, stop_server
+from tests.settings_support import SettingsCase, HDRS, FakeLlmServer
 
 ROOT = Path(__file__).resolve().parent.parent
-HDRS = {"Content-Type": "application/json", "X-NT-Settings": "1"}
 LLM_SECRET = "sk-llm-test-secret-abcdef88"
 ASR_SECRET = "sk-asr-untouched-123456"
 TRANSCRIPT_TEXT = "项目原话暗号XYZZY不应出现在测试请求里"
 
 
-class FakeLlmServer:
-    def __init__(self) -> None:
-        self.requests: list[dict] = []
-
-        outer = self
-
-        class Handler(BaseHTTPRequestHandler):
-            def do_POST(self):  # noqa: N802
-                raw = self.rfile.read(int(self.headers.get("Content-Length") or 0))
-                try:
-                    parsed = json.loads(raw.decode("utf-8"))
-                except ValueError:
-                    parsed = {}
-                outer.requests.append({
-                    "path": self.path, "auth": self.headers.get("Authorization"),
-                    "x_api_key": self.headers.get("x-api-key"),
-                    "anthropic_version": self.headers.get("anthropic-version"),
-                    "json": parsed, "raw": raw,
-                })
-                status, payload = 200, None
-                model = str(parsed.get("model") or "")
-                if self.path.startswith("/slow/"):
-                    time.sleep(1.2)
-                if self.path.startswith("/model400/"):
-                    status = 400
-                    payload = {"error": {"message": f"model {model} is not supported"}}
-                elif model == "no-such-model" or self.path.startswith("/model404/"):
-                    status = 404
-                    payload = {"error": {"message": f"Model {model} does not exist"}}
-                elif self.headers.get("Authorization") == "Bearer wrong-llm-key" or self.headers.get("x-api-key") == "wrong-llm-key":
-                    status = 401
-                    payload = {"error": {"message": "invalid credentials"}}
-                elif self.path.endswith("/chat/completions"):
-                    payload = {"choices": [{"message": {"content": "# OpenAI回包笔记\n\n- 要点 [seg:1]\n"}}]}
-                elif self.path.endswith("/messages"):
-                    payload = {"content": [{"type": "text", "text": "# Anthropic回包笔记\n\n- 要点 [seg:1]\n"}]}
-                else:
-                    status, payload = 404, {"error": {"message": "unknown endpoint"}}
-                try:
-                    body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
-                    self.send_response(status)
-                    self.send_header("Content-Type", "application/json")
-                    self.send_header("Content-Length", str(len(body)))
-                    self.end_headers()
-                    self.wfile.write(body)
-                except (BrokenPipeError, ConnectionAbortedError, OSError):
-                    pass
-
-            def log_message(self, *args):
-                pass
-
-        self.server, self.thread = start_server(Handler)
-        self.port = self.server.server_address[1]
-
-    def url(self, prefix: str = "/v1") -> str:
-        return f"http://127.0.0.1:{self.port}{prefix}"
-
-    def close(self) -> None:
-        stop_server(self.server, self.thread)
-
-
-class LlmSettingsTest(unittest.TestCase):
+class LlmSettingsTest(SettingsCase):
     def setUp(self) -> None:
-        self.data_dir = Path(tempfile.mkdtemp(prefix="nt27-data-"))
-        self.cwd_dir = Path(tempfile.mkdtemp(prefix="nt27-cwd-"))
-        self._old_env = os.environ.copy()
-        for name in list(os.environ):
-            if name.startswith(("NT_ASR", "NT_LLM")) or name in ("SILICONFLOW_API_KEY", "ANTHROPIC_API_KEY"):
-                os.environ.pop(name, None)
-        self._cwd_patch = mock.patch("note_transcription.config.Path.cwd", return_value=self.cwd_dir)
-        self._cwd_patch.start()
-
+        super().setUp()
         src = self.cwd_dir / "llm设置测试视频.mp4"
         src.write_bytes(b"fake-video-bytes")
         self.pid = project_id(src.resolve())
@@ -119,41 +42,7 @@ class LlmSettingsTest(unittest.TestCase):
         })
 
         self.fake_llm = FakeLlmServer()
-        self.server, self.thread = start_server(workbench.make_handler(self.data_dir))
-        self.base = f"http://127.0.0.1:{self.server.server_address[1]}"
-
-    def tearDown(self) -> None:
-        stop_server(self.server, self.thread)
-        self.fake_llm.close()
-        self._cwd_patch.stop()
-        os.environ.clear()
-        os.environ.update(self._old_env)
-        shutil.rmtree(self.data_dir, ignore_errors=True)
-        shutil.rmtree(self.cwd_dir, ignore_errors=True)
-
-    def env_path(self) -> Path:
-        return self.data_dir / ".env"
-
-    def get(self, path: str, lang: str = "zh") -> str:
-        req = urllib.request.Request(self.base + path, headers={"Cookie": f"nt-lang={lang}"})
-        with urllib.request.urlopen(req, timeout=30) as reply:
-            return reply.read().decode("utf-8")
-
-    def post_json(self, path: str, payload: dict, headers: dict | None = None) -> tuple[int, dict]:
-        req = urllib.request.Request(
-            self.base + path, data=json.dumps(payload).encode("utf-8"),
-            headers=headers if headers is not None else HDRS, method="POST",
-        )
-        try:
-            with urllib.request.urlopen(req, timeout=30) as reply:
-                return reply.status, json.loads(reply.read().decode("utf-8"))
-        except urllib.error.HTTPError as exc:
-            raw = exc.read().decode("utf-8")
-            exc.close()
-            try:
-                return exc.code, json.loads(raw)
-            except ValueError:
-                return exc.code, {"message": raw}
+        self.addCleanup(self.fake_llm.close)
 
     def seed_env(self, text: str) -> None:
         self.env_path().write_text(text, encoding="utf-8")
@@ -375,13 +264,12 @@ class LlmSettingsTest(unittest.TestCase):
         self.assertIn("超时", slow["message"])
 
         # 英文反馈
-        req = urllib.request.Request(
-            self.base + "/api/settings/llm/test",
-            data=json.dumps({"api": "openai", "baseUrl": self.fake_llm.url("/v1"), "model": "no-such-model", "apiKey": LLM_SECRET}).encode(),
-            headers={**HDRS, "Cookie": "nt-lang=en"}, method="POST",
+        status, en_m = self.post_json(
+            "/api/settings/llm/test",
+            {"api": "openai", "baseUrl": self.fake_llm.url("/v1"), "model": "no-such-model", "apiKey": LLM_SECRET},
+            headers={**HDRS, "Cookie": "nt-lang=en"},
         )
-        with urllib.request.urlopen(req, timeout=30) as reply:
-            en_m = json.loads(reply.read().decode())
+        self.assertEqual(status, 200)
         self.assertEqual(en_m["kind"], "model")
         self.assertIn("Model unavailable", en_m["message"])
 
@@ -428,7 +316,7 @@ class LlmSettingsTest(unittest.TestCase):
             "n = note.generate(proj, p, k, lang='zh')\n"
             "print(json.dumps({'api': p.api, 'model': p.model, 'md': n.markdown, 'cit': n.citations}))\n"
         )
-        clean_env = {k: v for k, v in self._old_env.items() if not k.startswith(("NT_ASR", "NT_LLM")) and k not in ("SILICONFLOW_API_KEY", "ANTHROPIC_API_KEY")}
+        clean_env = os.environ.copy()
         clean_env.update({
             "NT_DATA_DIR": str(self.data_dir), "PYTHONPATH": str(ROOT),
             "TEST_VIDEO": str(self.cwd_dir / "llm设置测试视频.mp4"),
@@ -439,9 +327,7 @@ class LlmSettingsTest(unittest.TestCase):
                 _, saved = self.post_json("/api/settings/llm", {"api": api, "baseUrl": url, "model": model, "apiKey": key})
                 self.assertTrue(saved["ok"], saved)
                 # 重启工作台 HTTP 服务
-                stop_server(self.server, self.thread)
-                self.server, self.thread = start_server(workbench.make_handler(self.data_dir))
-                self.base = f"http://127.0.0.1:{self.server.server_address[1]}"
+                self.restart()
                 page = self.get(f"/p/{self.pid}")
                 self.assertIn(model, page)
                 self.assertNotIn(key, page)
