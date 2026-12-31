@@ -125,7 +125,10 @@ if (clip && playerBar) {
   }
   clip.addEventListener("ratechange", () => {
     speed = clip.playbackRate;
-    if (speedButton) speedButton.textContent = `${speed}×`;
+    if (speedButton) {
+      speedButton.textContent = `${speed}×`;
+      speedButton.classList.toggle("adjusted", speed !== 1);
+    }
     syncPlayerBar();
   });
   document.addEventListener("fullscreenchange", syncPlayerBar);
@@ -307,23 +310,28 @@ function syncPlayerBar() {
   if (progressBar) {
     if (dur > 0 && Math.abs(Number(progressBar.max) - dur) > 0.01) progressBar.max = dur;
     if (!scrubbing) progressBar.value = clip.currentTime;
+    progressBar.style.setProperty("--played", `${dur ? 100 * progressBar.valueAsNumber / dur : 0}%`);
     progressBar.setAttribute("aria-valuetext", `${clock(clip.currentTime)} / ${clock(dur)}`);
   }
   if (timeDisplay) timeDisplay.textContent = `${clock(clip.currentTime)} / ${clock(dur)}`;
   if (playButton) {
     const label = clip.paused ? playerBar.dataset.play : playerBar.dataset.pause;
+    playButton.classList.toggle("playing", !clip.paused);
     playButton.textContent = label;
+    playButton.title = label;
     playButton.setAttribute("aria-label", label);
   }
   if (muteButton) {
     const label = clip.muted ? playerBar.dataset.unmute : playerBar.dataset.mute;
     muteButton.textContent = label;
+    muteButton.title = label;
     muteButton.setAttribute("aria-label", label);
     muteButton.setAttribute("aria-pressed", String(clip.muted));
   }
   if (fullscreenButton) {
     const label = document.fullscreenElement ? playerBar.dataset.exitFullscreen : playerBar.dataset.fullscreen;
     fullscreenButton.textContent = label;
+    fullscreenButton.title = label;
     fullscreenButton.setAttribute("aria-label", label);
     fullscreenButton.setAttribute("aria-pressed", String(Boolean(document.fullscreenElement)));
   }

@@ -20,7 +20,7 @@ STATIC = {
     "app.js": ("text/javascript", (
         "app.js", "jobs.js", "import-history.js", "index-search.js", "home-import.js", "import-errors.js", "editor.js", "format-export.js", "note-conflict.js", "settings.js", "captions.js",
     )),
-    "style.css": ("text/css", ("style.css", "reader.css")),
+    "style.css": ("text/css", ("controls.css", "style.css", "reader.css")),
 }
 WEB_DIR = Path(__file__).parent / "web"
 

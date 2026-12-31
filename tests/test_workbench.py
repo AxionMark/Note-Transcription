@@ -18,12 +18,19 @@ class RoutingTest(WorkbenchTest):
         body = self.text("/")
         self.assertIn("讲座.mp4", body)
         self.assertIn("00:33", body)
-        self.assertIn("已生成笔记", body)
+        self.assertIn('<em class="ready">已生成笔记</em>', body)
         self.assertIn(f"/p/{PROJECT}", body)
         self.assertIn('class="sidebar"', body)
         self.assertIn("最近打开", body)
         self.assertIn("全部视频", body)
         self.assertIn('class="sidebar-toggle"', body)
+
+    def test_index_marks_only_completed_notes_as_ready(self):
+        self.materialize(note=None)
+        for lang in ("zh", "en"):
+            body = self.get("/", headers={"Cookie": f"nt-lang={lang}"})[2].decode()
+            self.assertNotIn('<em class="ready">', body)
+            self.assertIn(f'<em>{i18n.t("stage.prepared", lang)}</em>', body)
 
     def test_recent_view_limits_to_five_latest_projects(self):
         body = self.text("/?view=recent")
