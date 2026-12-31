@@ -16,7 +16,12 @@ from .storage import VIDEO_SUBDIR, Project
 
 PROJECT_ID = re.compile(r"^[0-9a-f]{12}$")
 SERVABLE = {"playback.mp4": "video/mp4", "audio.wav": "audio/wav"}
-STATIC = {"app.js": "text/javascript", "style.css": "text/css"}
+STATIC = {
+    "app.js": ("text/javascript", (
+        "app.js", "jobs.js", "import-history.js", "editor.js", "format-export.js", "settings.js", "captions.js",
+    )),
+    "style.css": ("text/css", ("style.css", "reader.css")),
+}
 WEB_DIR = Path(__file__).parent / "web"
 
 
@@ -96,8 +101,9 @@ class LocalHandler(BaseHTTPRequestHandler):
     def _static(self, name: str) -> None:
         if name not in STATIC:
             return self._text(404, self._copy("err.static"))
-        body = (WEB_DIR / name).read_bytes()
-        self._send(200, STATIC[name], body, extra={"Cache-Control": "no-store"})
+        mime, parts = STATIC[name]
+        body = b"\n".join((WEB_DIR / part).read_bytes() for part in parts)
+        self._send(200, mime, body, extra={"Cache-Control": "no-store"})
 
     def _page(self, markup: str) -> None:
         self._send(200, "text/html; charset=utf-8", markup.encode("utf-8"), {"Cache-Control": "no-store"})

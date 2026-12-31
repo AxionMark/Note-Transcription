@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import socket
+from pathlib import Path
 import unittest
 import urllib.request
 
@@ -50,6 +51,15 @@ class RoutingTest(WorkbenchTest):
         # 先按 / 分段再解码，%2f 不会变成新的路径段
         self.assertEqual(self.get("/static/%2e%2e%2fsource.json")[0], 404)
         self.assertEqual(self.get("/static/%2e%2e%2f%2e%2e%2fsource.json")[0], 404)
+
+    def test_static_responses_include_each_shipped_script_and_stylesheet_once(self):
+        web = Path(workbench.__file__).parent / "web"
+        for name in ("app.js", "style.css"):
+            status, _, body = self.get("/static/" + name)
+            self.assertEqual(status, 200)
+            for part in web.glob("*" + Path(name).suffix):
+                with self.subTest(file=part.name):
+                    self.assertEqual(body.count(part.read_bytes()), 1)
 
     def test_api_skips_segments_without_text(self):
         self.materialize(transcript=SEGMENTS)

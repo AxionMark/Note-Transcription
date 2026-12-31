@@ -33,7 +33,7 @@ powershell -ExecutionPolicy Bypass -File packaging\windows\build.ps1
 
 ## 包里有什么，没有什么
 
-- **有**：Python 运行时、`note_transcription` 的代码、`web\app.js` 和 `web\style.css`。
+- **有**：Python 运行时、`note_transcription` 的代码和 `web\` 下的脚本及样式表。
 - **没有 ffmpeg**：按定下的方案不内置。装好后应用先认 PATH，再翻 winget / scoop / choco / `Program Files` 这些
   常见安装目录，最后翻 `<数据目录>\tools`。都没有就在首页顶部提示，并写出可以把 `ffmpeg.exe` / `ffprobe.exe`
   丢进哪个目录（`winget install Gyan.FFmpeg` 也写在提示里）。
