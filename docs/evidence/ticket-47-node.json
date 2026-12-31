@@ -1,0 +1,260 @@
+{
+  "ok": true,
+  "total": 40,
+  "failures": [],
+  "checks": [
+    {
+      "name": "[A] body.dataset.hl === \"a\"",
+      "passed": true,
+      "detail": "a"
+    },
+    {
+      "name": "[A] li.on transition-duration === 0s",
+      "passed": true,
+      "detail": {
+        "property": "all",
+        "duration": "0s"
+      }
+    },
+    {
+      "name": "[A] 点击 #s-3 stamp → li[data-key=\"s3\"] 高亮",
+      "passed": true,
+      "detail": "s3"
+    },
+    {
+      "name": "[A] #s-3 视频实际落点接近 12.0s",
+      "passed": true,
+      "detail": "12.206s"
+    },
+    {
+      "name": "[A] stamp 点击后焦点保持在 #s-3",
+      "passed": true,
+      "detail": "#s-3"
+    },
+    {
+      "name": "[A] 高亮前后 transcript 行几何尺寸无抖动",
+      "passed": true,
+      "detail": {
+        "geometryBefore": {
+          "x": 265,
+          "y": 633.40625,
+          "width": 401.515625,
+          "height": 34.796875
+        },
+        "geometryAfter": {
+          "x": 265,
+          "y": 633.40625,
+          "width": 401.515625,
+          "height": 34.796875
+        }
+      }
+    },
+    {
+      "name": "[A] 点击 #seg-0 stamp → 高亮该段首句 s1",
+      "passed": true,
+      "detail": "s1"
+    },
+    {
+      "name": "[A] #seg-0 视频实际落点接近 2.0s",
+      "passed": true,
+      "detail": "2.197s"
+    },
+    {
+      "name": "[A] 键盘 Enter 激活 s1 → li[data-key=\"s1\"] 高亮",
+      "passed": true,
+      "detail": "s1"
+    },
+    {
+      "name": "[A] 键盘激活后焦点稳定在 s1",
+      "passed": true,
+      "detail": "s1"
+    },
+    {
+      "name": "[A] 键盘激活 s1 后视频落点接近 2.0s",
+      "passed": true,
+      "detail": "2.153s"
+    },
+    {
+      "name": "[A] 快速连续跳转末态只有段首句 s1 高亮",
+      "passed": true,
+      "detail": "s1"
+    },
+    {
+      "name": "[A] 跟随开启时目标仍在可视区不滚动",
+      "passed": true,
+      "detail": {
+        "visibleScrollBefore": 0,
+        "visibleScrollAfter": 0
+      }
+    },
+    {
+      "name": "[A] 跟随开启时离屏目标触发最小滚动",
+      "passed": true,
+      "detail": {
+        "visibleScrollAfter": 0,
+        "scrollBefore": 112
+      }
+    },
+    {
+      "name": "[A] 关闭跟随后 aria-pressed === \"false\"",
+      "passed": true,
+      "detail": "false"
+    },
+    {
+      "name": "[A] 关闭跟随后点击 stamp 不改变 scrollTop",
+      "passed": true,
+      "detail": {
+        "scrollBefore": 112,
+        "scrollAfter": 112
+      }
+    },
+    {
+      "name": "[A] 关闭跟随后高亮仍更新到目标句 s3",
+      "passed": true,
+      "detail": "s3"
+    },
+    {
+      "name": "[A] 首次反馈延迟 < 50ms（同步路径）",
+      "passed": true,
+      "detail": "0.40ms"
+    },
+    {
+      "name": "[A] 无未捕获 JS 异常",
+      "passed": true,
+      "detail": []
+    },
+    {
+      "name": "[B] body.dataset.hl === \"b\"",
+      "passed": true,
+      "detail": "b"
+    },
+    {
+      "name": "[B] li.on transition-duration === 0.12s",
+      "passed": true,
+      "detail": {
+        "property": "background-color",
+        "duration": "0.12s"
+      }
+    },
+    {
+      "name": "[B] 点击 #s-3 stamp → li[data-key=\"s3\"] 高亮",
+      "passed": true,
+      "detail": "s3"
+    },
+    {
+      "name": "[B] #s-3 视频实际落点接近 12.0s",
+      "passed": true,
+      "detail": "12.179s"
+    },
+    {
+      "name": "[B] stamp 点击后焦点保持在 #s-3",
+      "passed": true,
+      "detail": "#s-3"
+    },
+    {
+      "name": "[B] 高亮前后 transcript 行几何尺寸无抖动",
+      "passed": true,
+      "detail": {
+        "geometryBefore": {
+          "x": 265,
+          "y": 633.40625,
+          "width": 401.515625,
+          "height": 34.796875
+        },
+        "geometryAfter": {
+          "x": 265,
+          "y": 633.40625,
+          "width": 401.515625,
+          "height": 34.796875
+        }
+      }
+    },
+    {
+      "name": "[B] 点击 #seg-0 stamp → 高亮该段首句 s1",
+      "passed": true,
+      "detail": "s1"
+    },
+    {
+      "name": "[B] #seg-0 视频实际落点接近 2.0s",
+      "passed": true,
+      "detail": "2.200s"
+    },
+    {
+      "name": "[B] 键盘 Enter 激活 s1 → li[data-key=\"s1\"] 高亮",
+      "passed": true,
+      "detail": "s1"
+    },
+    {
+      "name": "[B] 键盘激活后焦点稳定在 s1",
+      "passed": true,
+      "detail": "s1"
+    },
+    {
+      "name": "[B] 键盘激活 s1 后视频落点接近 2.0s",
+      "passed": true,
+      "detail": "2.155s"
+    },
+    {
+      "name": "[B] 快速连续跳转末态只有段首句 s1 高亮",
+      "passed": true,
+      "detail": "s1"
+    },
+    {
+      "name": "[B] 跟随开启时目标仍在可视区不滚动",
+      "passed": true,
+      "detail": {
+        "visibleScrollBefore": 0,
+        "visibleScrollAfter": 0
+      }
+    },
+    {
+      "name": "[B] 跟随开启时离屏目标触发最小滚动",
+      "passed": true,
+      "detail": {
+        "visibleScrollAfter": 0,
+        "scrollBefore": 112
+      }
+    },
+    {
+      "name": "[B] 关闭跟随后 aria-pressed === \"false\"",
+      "passed": true,
+      "detail": "false"
+    },
+    {
+      "name": "[B] 关闭跟随后点击 stamp 不改变 scrollTop",
+      "passed": true,
+      "detail": {
+        "scrollBefore": 112,
+        "scrollAfter": 112
+      }
+    },
+    {
+      "name": "[B] 关闭跟随后高亮仍更新到目标句 s3",
+      "passed": true,
+      "detail": "s3"
+    },
+    {
+      "name": "[B] 首次反馈延迟 < 50ms（同步路径）",
+      "passed": true,
+      "detail": "0.60ms"
+    },
+    {
+      "name": "[B] 无未捕获 JS 异常",
+      "passed": true,
+      "detail": []
+    },
+    {
+      "name": "[PRM] 变体 B + prefers-reduced-motion → transition-duration === 0s",
+      "passed": true,
+      "detail": {
+        "property": "none",
+        "duration": "0s"
+      }
+    },
+    {
+      "name": "[PRM] 变体 B + prefers-reduced-motion → body.dataset.hl 仍为 \"b\"",
+      "passed": true,
+      "detail": "b"
+    }
+  ]
+}

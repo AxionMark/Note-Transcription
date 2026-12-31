@@ -53,6 +53,10 @@ let activeTransLang = ccTransLang ? ccTransLang.value : "en";
 let lastCcRenderSig = null;
 let transReqSeq = 0;
 
+// 工单 #47 A/B 高亮变体：URL 参数 ?hl=b 启用变体 B（120ms 淡入过渡）
+// 写到 body.dataset.hl，由 CSS 中 [data-hl="b"] 选择器接管；缺省为 "a"（即时切换）
+document.body.dataset.hl = new URLSearchParams(location.search).get("hl") ?? "a";
+
 if (id) {
   fetch(`/api/${id}`)
     .then((reply) => (reply.ok ? reply.json() : null))
