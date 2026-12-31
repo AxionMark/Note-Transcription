@@ -18,7 +18,7 @@ PROJECT_ID = re.compile(r"^[0-9a-f]{12}$")
 SERVABLE = {"playback.mp4": "video/mp4", "audio.wav": "audio/wav"}
 STATIC = {
     "app.js": ("text/javascript", (
-        "app.js", "jobs.js", "import-history.js", "home-import.js", "import-errors.js", "editor.js", "format-export.js", "note-conflict.js", "settings.js", "captions.js",
+        "app.js", "jobs.js", "import-history.js", "index-search.js", "home-import.js", "import-errors.js", "editor.js", "format-export.js", "note-conflict.js", "settings.js", "captions.js",
     )),
     "style.css": ("text/css", ("style.css", "reader.css")),
 }

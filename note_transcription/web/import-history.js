@@ -405,6 +405,7 @@ function filterHistory(term) {
   const empty = document.getElementById("history-empty");
   const hasAny = sidebarHistory.querySelectorAll(".history-item").length > 0;
   if (empty && hasAny) empty.hidden = visible > 0;
+  filterIndexList(term);
 }
 
 function visibleHistoryItems() {

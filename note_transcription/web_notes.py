@@ -104,6 +104,7 @@ def summarize(project: Project, lang: str = i18n.DEFAULT) -> dict:
     return {
         "id": project.root.name,
         "name": source.get("file_name") or project.root.name,
+        "title": note_title(note_text),
         "duration_text": clock_text(seconds, lang),
         "seconds": seconds,
         "has_playback": (project.root / "playback.mp4").is_file(),

@@ -26,13 +26,16 @@ def index_html(base_dir: Path, lang: str = i18n.DEFAULT, view: str = "notes", *,
         summary = summarize(project, lang)
         if summary is None:
             continue
+        keywords = f"{summary['title']} {summary['name']}".strip().lower()
         rows.append(
-            f'<li data-name=""><a href="/p/{summary["id"]}"><b>{escape(summary["name"])}</b>'
+            f'<li data-name="{escape(summary["name"], quote=True)}" data-keywords="{escape(keywords, quote=True)}">'
+            f'<a href="/p/{summary["id"]}"><b>{escape(summary["name"])}</b>'
             f'<span>{summary["duration_text"]}</span>'
             f'<em>{escape(summary["stage"])}</em></a></li>'
         )
+    no_match = f'<p class="empty" id="index-no-match" hidden>{escape(_copy("sidebar.no_match", lang))}</p>' if rows else ""
     body = (
-        f'<ul class="list" id="index-list">{"".join(rows)}</ul>'
+        f'<ul class="list" id="index-list">{"".join(rows)}</ul>{no_match}' 
         if rows
         else f'<section class="drop index-empty-drop" id="index-drop" tabindex="0" role="button" aria-label="{_copy("nav.import", lang)}">'
         f'<b>{_copy("index.drop", lang)}</b>'

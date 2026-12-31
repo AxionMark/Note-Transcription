@@ -46,7 +46,7 @@ class RecentOpenTest(TestCase):
 
     def recent_ids(self) -> list[str]:
         page = self.html("/?view=recent")
-        m = re.search(r'<ul class="list">(.*?)</ul>', page, re.S)
+        m = re.search(r'<ul class="list"[^>]*>(.*?)</ul>', page, re.S)
         return re.findall(r'href="/p/([0-9a-f]{12})"', m.group(1)) if m else []
 
     def test_readonly_open_moves_to_top_capped_at_five_without_duplicates(self):
