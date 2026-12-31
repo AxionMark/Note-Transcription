@@ -49,6 +49,24 @@ class NoteLayoutTest(NoteEditTest):
         self.assertEqual(status, 200)
         self.assertEqual(body.decode("utf-8"), NOTE)
 
+    def test_stylesheet_matches_approved_workbench_a_visual_contract(self):
+        css = self.fetch("/static/style.css")[2].decode("utf-8")
+        compact = re.sub(r"\s+", " ", css)
+
+        self.assertIn("body { margin: 0; min-height: 100dvh; color: var(--ink); font: 14px/1.6", compact)
+        self.assertIn("background: #fff", compact)
+        self.assertIn("grid-template-columns: 46fr 54fr", css)
+        self.assertIn(".split { display: grid; grid-template-columns: 46fr 54fr; gap: 24px; padding: 20px", compact)
+        self.assertIn(".note { display: flex; flex-direction: column; min-width: 0; min-height: 0; overflow: hidden; border-left: 1px solid var(--line); padding-left: 20px", compact)
+        self.assertIn(".note > #view { flex: 1; min-height: 0; overflow-y: auto; overflow-x: hidden; padding-right: 4px", compact)
+        self.assertIn(".tools button, .tools a { border: 1px solid var(--line); background: #fff; border-radius: 5px; padding: 4px 11px", compact)
+        self.assertIn("#view h1 { margin: 2px 0 12px; font-size: 20px", compact)
+        self.assertIn("#view > h2 { margin: 20px 0 8px; font-size: 15px", compact)
+        self.assertIn("#view a.stamp { position: relative; display: inline-flex", compact)
+        self.assertIn("background: #e6f0fd", compact)
+        self.assertIn("@media (max-width: 850px)", css)
+        self.assertIn("grid-template-columns: minmax(0, 1fr)", css)
+
     def test_stylesheet_has_hierarchy_stamp_focus_and_bilingual_play_hints(self):
         css = self.fetch("/static/style.css")[2].decode("utf-8")
         self.assertIn(".note:not(:has(#view h1)) .note-project-title", css)
