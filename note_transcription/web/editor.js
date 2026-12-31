@@ -130,6 +130,8 @@ let saveCyclePromise = null;
 let saveSeq = Date.now(); // 跨刷新也保持单调递增，配合服务端 rev 拒绝晚到的旧版本
 let lastSavedMarkdown = editor ? editor.value : "";
 let noteSaveErrorShown = false;
+let lastSavedVersion = view ? view.closest(".note")?.dataset.noteVersion || "" : "";
+let saveConflict = false;
 
 function isEditing() {
   return editingNote || Boolean((editor && !editor.hidden) || (richEditor && !richEditor.hidden));
@@ -316,10 +318,11 @@ function currentEditorMarkdown() {
 function setAutosaveUi(state) {
   if (!saveStatus) return;
   saveStatus.dataset.state = state;
-  saveStatus.hidden = !editingNote && state !== "error";
+  saveStatus.hidden = !editingNote && state !== "error" && state !== "conflict";
   if (state === "clean") saveStatus.textContent = t("js.save_done");
   else if (state === "dirty") saveStatus.textContent = t("js.autosave_unsaved");
   else if (state === "saving") saveStatus.textContent = t("js.autosave_saving");
+  else if (state === "conflict") saveStatus.textContent = t("js.save_conflict_status");
   else saveStatus.textContent = t("js.autosave_failed");
   if (saveRetryButton) saveRetryButton.hidden = state !== "error";
 }
@@ -334,14 +337,15 @@ async function sendDraftOnce(text) {
   const reply = await fetch(`/save/${id}`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ text, rev: ++saveSeq }),
+    body: JSON.stringify({ text, base: lastSavedVersion, rev: ++saveSeq }),
   }).catch(() => null);
   if (!reply) return { ok: false, error: `${t("js.not_saved")}：${t("js.no_response")}` };
   const raw = await reply.text();
+  if (reply.status === 409) return { ok: false, conflict: true, error: raw.slice(0, 300) };
   if (!reply.ok) return { ok: false, error: `${t("js.not_saved")}：${raw.slice(0, 200)}` };
   try {
     const data = JSON.parse(raw);
-    return { ok: true, skipped: data.skipped === "stale" };
+    return { ok: true, skipped: data.skipped === "stale", version: data.version || "" };
   } catch {
     return { ok: true, skipped: false };
   }
@@ -349,18 +353,26 @@ async function sendDraftOnce(text) {
 
 function runSaveCycle(manual = false) {
   if (autoSaveTimer) { clearTimeout(autoSaveTimer); autoSaveTimer = null; }
+  if (saveConflict) return Promise.resolve({ ok: false, conflict: true, error: t("js.save_conflict_status") });
   if (saveCyclePromise) return saveCyclePromise; // 加入正在跑的链：它的循环会一直写到最新稿
   saveCyclePromise = (async () => {
     let lastError = "";
+    let conflictHit = false;
     while (true) {
       const target = currentEditorMarkdown();
       if (target === lastSavedMarkdown) break; // 内容没变去重：不重复 POST，也不为无改动生成备份
       setAutosaveUi("saving");
       const result = await sendDraftOnce(target);
-      if (!result.ok) { lastError = result.error; break; }
-      if (!result.skipped) lastSavedMarkdown = target;
+      if (!result.ok) { lastError = result.error; conflictHit = Boolean(result.conflict); break; }
+      if (result.skipped) { lastError = t("js.save_conflict_status"); conflictHit = true; break; }
+      if (result.version) lastSavedVersion = result.version;
+      lastSavedMarkdown = target;
       savedMarkdown = target;
       if (editor) { editor.value = target; editor.dataset.saved = target; }
+    }
+    if (conflictHit) {
+      enterSaveConflict(lastError);
+      return { ok: false, conflict: true, error: lastError };
     }
     if (lastError) {
       showAutosaveFailure(lastError);
@@ -387,7 +399,7 @@ function runSaveCycle(manual = false) {
 }
 
 function scheduleAutosave() {
-  if (!editingNote || !id) return;
+  if (!editingNote || !id || saveConflict) return;
   if (currentEditorMarkdown() === lastSavedMarkdown && !saveCyclePromise) {
     if (noteSaveErrorShown) return;
     draftBaseline = view.innerHTML;

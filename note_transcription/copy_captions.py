@@ -12,6 +12,7 @@ COPY: dict[str, tuple[str, str]] = {
     "js.autosave_unsaved": ("未保存", "Unsaved"),
     "js.autosave_saving": ("保存中…", "Saving..."),
     "js.autosave_failed": ("保存失败", "Save failed"),
+    "js.save_conflict_status": ("版本冲突，未保存", "Version conflict — unsaved"),
     "js.autosave_error_hint": (
         "自动保存失败：{error}。最新内容仍保留在编辑器里，可点「重试保存」重试，继续输入也会自动再存。",
         "Autosave failed: {error}. Your latest draft is still in the editor. Click Retry save, or keep typing to retry automatically.",

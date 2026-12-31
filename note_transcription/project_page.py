@@ -154,7 +154,7 @@ def page_html(project: Project, lang: str, *, last: jobs.Job | None, desktop) ->
         '<ol id="lines"></ol>'
         f'<p class="hint transcript-empty" id="transcript-empty" hidden>{_copy("project.no_transcript_match", lang)}</p>'
         "</details>"
-        f'</section><section class="note"><p id="note-error" class="note-error" role="alert" hidden></p>{tools}'
+        f'</section><section class="note" data-note-version="{summary["note_version"]}"><p id="note-error" class="note-error" role="alert" hidden></p>{tools}'
         f'<div class="note-tabs" role="tablist" aria-label="{_copy("note_tabs.label", lang)}">'
         f'<button type="button" class="note-tab" id="tab-note" role="tab" aria-selected="true" aria-controls="view">{_copy("note_tabs.note", lang)}</button>'
         f'<button type="button" class="note-tab" id="tab-outline" role="tab" aria-selected="false" aria-controls="outline-panel">{_copy("note_tabs.outline", lang)}</button>'

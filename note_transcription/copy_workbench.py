@@ -211,6 +211,10 @@ COPY: dict[str, tuple[str, str]] = {
         "写完读回来的内容不一致，笔记没存住。",
         "The file read back differs from what was written; the note was not saved.",
     ),
+    "err.note_conflict": (
+        "这篇笔记已在另一个窗口或页面更新过。本次内容没有写入，避免覆盖已保存的新版本。",
+        "This note was updated in another window or page. Your version was not saved over it.",
+    ),
     "err.no_note_export": (
         "还没有 note.md。先运行 nt note，或在页面上点「生成笔记」。",
         "There is no note.md yet. Run nt note, or press Generate note on the page.",

@@ -13,7 +13,7 @@ from .storage import project_id
 from .pages import index_html
 from .project_page import page_html
 from .web_http import LocalHandler, cookie_value
-from .web_notes import BACKUP_FILE, TIMELINK, api_payload, download_name, read_note
+from .web_notes import BACKUP_FILE, TIMELINK, api_payload, download_name, note_version, read_note
 
 MAX_NOTE = 200_000
 _SAVE_LOCK = threading.Lock()
@@ -242,10 +242,15 @@ class WorkbenchHandler(LocalHandler):
             return self._text(413, self._copy("err.note_too_long", kb=MAX_NOTE // 1024))
         rev = payload.get("rev")
         has_rev = isinstance(rev, (int, float)) and not isinstance(rev, bool)
+        base = payload.get("base")
         with _SAVE_LOCK:
-            if has_rev and rev < _SAVE_REVS.get(pid, -1):
-                return self._json({"saved": len(text), "stamps": len(TIMELINK.findall(text)), "skipped": "stale"})
             current = read_note(project)
+            if isinstance(base, str) and base != note_version(current):
+                return self._text(409, self._copy("err.note_conflict"))
+            if not isinstance(base, str) and has_rev and rev < _SAVE_REVS.get(pid, -1):
+                return self._json(
+                    {"saved": len(text), "stamps": len(TIMELINK.findall(text)), "skipped": "stale", "version": note_version(current)}
+                )
             # 第一次保存前留一份机器生成的原文：笔记是花 key 的额度生成的，误清空了还能从目录里翻回来
             if current and not (project.root / BACKUP_FILE).is_file():
                 project.write_text(BACKUP_FILE, current)
@@ -260,6 +265,7 @@ class WorkbenchHandler(LocalHandler):
                 "saved": len(text),
                 "stamps": len(TIMELINK.findall(text)),
                 "backup": BACKUP_FILE if (project.root / BACKUP_FILE).is_file() else "",
+                "version": note_version(read_back),
             }
         )
 

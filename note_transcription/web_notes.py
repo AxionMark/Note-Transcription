@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import re
 from datetime import datetime
 from html import escape
@@ -76,6 +77,7 @@ def summarize(project: Project, lang: str = i18n.DEFAULT) -> dict:
         "has_transcript": (project.root / TRANSCRIPT_FILE).is_file(),
         "note_html": markdown_html(note_text) if note_text else "",
         "note_source": note_text,
+        "note_version": note_version(note_text),
         "stage": stage(artifacts, bool(note_text), lang),
     }
 
@@ -97,6 +99,11 @@ def clock_text(seconds, lang: str = i18n.DEFAULT) -> str:
 def read_note(project: Project) -> str:
     path = project.root / NOTE_FILE
     return path.read_text(encoding="utf-8") if path.is_file() else ""
+
+
+def note_version(text: str) -> str:
+    """笔记正文的乐观锁版本：内容变了哈希就变，不依赖客户端时钟先后。"""
+    return hashlib.sha256((text or "").encode("utf-8")).hexdigest()[:16]
 
 
 # ---------------------------------------------------------------- Markdown 子集

@@ -34,3 +34,50 @@ class AutosaveRevTest(NoteEditTest):
         self.assertIn('id="save-retry" class="retry-save" hidden>重试保存</button>', zh)
         en = self.request(f"/p/{self.pid}", headers={"Cookie": "nt-lang=en"})[1]
         self.assertIn(">Retry save</button>", en)
+
+
+class BaseVersionConflictTest(NoteEditTest):
+    def page_version(self) -> str:
+        import re
+
+        html = self.request(f"/p/{self.pid}")[1]
+        match = re.search(r'data-note-version="([0-9a-f]+)"', html)
+        self.assertIsNotNone(match, "笔记页应带正文版本号")
+        return match.group(1)
+
+    def test_second_window_stale_base_is_refused_and_first_save_survives_refresh(self):
+        from note_transcription.web_notes import note_version
+
+        v0 = self.page_version()
+        text_a = NOTE + "\n窗口甲修改第一节 [00:05](#seg-1)\n"
+        text_b = NOTE + "\n窗口乙修改第二节 [00:30](#seg-2)\n"
+
+        s1, body1 = self.save(text_a, base=v0, rev=11)
+        self.assertEqual(s1, 200, body1)
+        v1 = json.loads(body1)["version"]
+        self.assertEqual(v1, note_version(text_a))
+
+        s2, body2 = self.save(text_b, base=v0, rev=99)
+        self.assertEqual(s2, 409, body2)
+        self.assertIn("另一个窗口", body2)
+        self.assertEqual(self.note(), text_a, "冲突时磁盘必须保留第一个成功保存的正文")
+        self.assertEqual((self.project.root / "note.orig.md").read_text(encoding="utf-8"), NOTE)
+        self.assertIn("窗口甲修改第一节", self.request(f"/p/{self.pid}")[1])
+
+    def test_swapped_save_order_also_protects_first_writer(self):
+        v0 = self.page_version()
+        text_b = NOTE + "\n乙先存\n"
+        self.assertEqual(self.save(text_b, base=v0, rev=5)[0], 200)
+        status, _ = self.save(NOTE + "\n甲后存旧稿\n", base=v0, rev=9999999999999)
+        self.assertEqual(status, 409)
+        self.assertEqual(self.note(), text_b)
+
+    def test_single_window_continuous_saves_update_base_cleanly(self):
+        v0 = self.page_version()
+        s1, b1 = self.save(NOTE + "\n第一次\n", base=v0)
+        self.assertEqual(s1, 200)
+        v1 = json.loads(b1)["version"]
+        s2, b2 = self.save(NOTE + "\n第二次\n", base=v1)
+        self.assertEqual(s2, 200)
+        self.assertEqual(self.note(), NOTE + "\n第二次\n")
+        self.assertNotEqual(v1, json.loads(b2)["version"])
