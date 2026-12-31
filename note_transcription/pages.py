@@ -32,9 +32,14 @@ def index_html(base_dir: Path, lang: str = i18n.DEFAULT, view: str = "notes", *,
             f'<em>{escape(summary["stage"])}</em></a></li>'
         )
     body = (
-        f'<ul class="list">{"".join(rows)}</ul>'
+        f'<ul class="list" id="index-list">{"".join(rows)}</ul>'
         if rows
-        else f'<p class="empty">{_copy("index.empty", lang)}</p>'
+        else f'<section class="drop index-empty-drop" id="index-drop" tabindex="0" role="button" aria-label="{_copy("nav.import", lang)}">'
+        f'<b>{_copy("index.drop", lang)}</b>'
+        f'<span>{_copy("import.choose_hint", lang)}</span>'
+        f'<button type="button" class="primary index-choose-btn" data-inline-choose>{_copy("index.choose_file", lang)}</button>'
+        "</section>"
+        f'<p class="empty">{_copy("index.empty", lang)}</p>'
     )
     return shell(
         _copy("title.index", lang),

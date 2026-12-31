@@ -846,3 +846,17 @@ button.cc-save-default:hover { border-color: var(--link); color: var(--link); }
 .next-step-head { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
 .next-step-head .next-step-hint { flex: 1 1 320px; margin-bottom: 0; }
 .change-video { flex: none; margin-bottom: 8px; }
+
+.index-empty-drop { margin-bottom: 16px; cursor: pointer; }
+.index-choose-btn {
+  margin-top: 6px;
+  border: none;
+  border-radius: 8px;
+  background: var(--accent);
+  color: #fff;
+  padding: 9px 20px;
+  font: inherit;
+  font-size: 14px;
+  cursor: pointer;
+}
+.index-choose-btn:hover { filter: brightness(0.96); }

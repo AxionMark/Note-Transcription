@@ -322,3 +322,18 @@ class SentenceJumpTest(WorkbenchTest):
         status, _, body = self.get(f"/export/{PROJECT}")
         self.assertEqual(status, 200)
         self.assertIn("[00:09](#s-2)", body.decode("utf-8"))
+
+
+class EmptyLibraryImportEntryTest(WorkbenchTest):
+    def test_empty_library_renders_inline_drop_and_choose_file_in_both_languages(self):
+        server, thread = start_server(workbench.serve(self.tmp / "空库", 0))
+        self.addCleanup(stop_server, server, thread)
+        url = f"http://127.0.0.1:{server.server_address[1]}/"
+        zh = urllib.request.urlopen(urllib.request.Request(url, headers={"Cookie": "nt-lang=zh"}), timeout=10).read().decode("utf-8")
+        self.assertIn('id="index-drop"', zh)
+        self.assertIn('data-inline-choose', zh)
+        self.assertIn('>选择文件</button>', zh)
+        self.assertIn("把视频拖进上面的框", zh)
+        en = urllib.request.urlopen(urllib.request.Request(url, headers={"Cookie": "nt-lang=en"}), timeout=10).read().decode("utf-8")
+        self.assertIn(">Choose file</button>", en)
+        self.assertIn("Drop a video into the box above, or choose a file.", en)

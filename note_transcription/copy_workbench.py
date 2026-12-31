@@ -7,6 +7,7 @@ COPY: dict[str, tuple[str, str]] = {
         "No notes yet. Drop a video into the box above, or choose a file.",
     ),
     "index.drop": ("把视频拖到这里", "Drop a video here"),
+    "index.choose_file": ("选择文件", "Choose file"),
     "index.drop_note": (
         "只在本机转码，导入和转码这一步不会把原始视频传到远端。",
         "Transcoding runs locally on this machine; the import and transcode step does not send your original video anywhere.",
