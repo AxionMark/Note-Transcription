@@ -1,0 +1,97 @@
+{
+  "ok": true,
+  "total": 5,
+  "failures": [],
+  "normal": {
+    "key": "s3",
+    "property": "background-color",
+    "duration": "0.12s",
+    "timing": "ease-in",
+    "bodyHl": null,
+    "currentTime": 12.2239,
+    "paused": false,
+    "focusHref": "#s-3"
+  },
+  "reduced": {
+    "key": "s3",
+    "property": "none",
+    "duration": "0s",
+    "timing": "ease",
+    "bodyHl": null,
+    "currentTime": 12.211,
+    "paused": false,
+    "focusHref": "#s-3"
+  },
+  "checks": [
+    {
+      "name": "[正式] 不再设置 body.dataset.hl",
+      "passed": true,
+      "detail": {
+        "key": "s3",
+        "property": "background-color",
+        "duration": "0.12s",
+        "timing": "ease-in",
+        "bodyHl": null,
+        "currentTime": 12.2239,
+        "paused": false,
+        "focusHref": "#s-3"
+      }
+    },
+    {
+      "name": "[正式] 默认高亮使用 background-color 120ms ease-in",
+      "passed": true,
+      "detail": {
+        "key": "s3",
+        "property": "background-color",
+        "duration": "0.12s",
+        "timing": "ease-in",
+        "bodyHl": null,
+        "currentTime": 12.2239,
+        "paused": false,
+        "focusHref": "#s-3"
+      }
+    },
+    {
+      "name": "[正式] 点击 #s-3 后高亮、播放与焦点正确",
+      "passed": true,
+      "detail": {
+        "key": "s3",
+        "property": "background-color",
+        "duration": "0.12s",
+        "timing": "ease-in",
+        "bodyHl": null,
+        "currentTime": 12.2239,
+        "paused": false,
+        "focusHref": "#s-3"
+      }
+    },
+    {
+      "name": "[减少动态效果] transition-duration 为 0s",
+      "passed": true,
+      "detail": {
+        "key": "s3",
+        "property": "none",
+        "duration": "0s",
+        "timing": "ease",
+        "bodyHl": null,
+        "currentTime": 12.211,
+        "paused": false,
+        "focusHref": "#s-3"
+      }
+    },
+    {
+      "name": "[减少动态效果] 跳转、高亮和播放仍正常",
+      "passed": true,
+      "detail": {
+        "key": "s3",
+        "property": "none",
+        "duration": "0s",
+        "timing": "ease",
+        "bodyHl": null,
+        "currentTime": 12.211,
+        "paused": false,
+        "focusHref": "#s-3"
+      }
+    }
+  ]
+}

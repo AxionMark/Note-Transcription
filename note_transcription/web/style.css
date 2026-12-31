@@ -1117,16 +1117,11 @@ details.run[open] > summary::before {
 
 #lines li.on {
   background: #fff3c4;
-}
-
-/* 工单 #47 变体 B：120ms 淡入过渡，仅 ?hl=b 时生效 */
-[data-hl="b"] #lines li.on {
   transition: background-color 120ms ease-in;
 }
 
-/* 减少动效时变体 B 也退回即时切换 */
 @media (prefers-reduced-motion: reduce) {
-  [data-hl="b"] #lines li.on {
+  #lines li.on {
     transition: none;
   }
 }
