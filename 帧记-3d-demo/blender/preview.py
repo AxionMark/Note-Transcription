@@ -1,6 +1,6 @@
 """Blender 5.3. Render a six-second optical push into the real workbench."""
 from pathlib import Path
-from math import sin, cos, pi, exp
+from math import sin, cos, pi, exp, sqrt
 from mathutils import Vector
 import bpy
 import random
@@ -35,7 +35,7 @@ s.frame_start,s.frame_end=1,180
 s.render.image_settings.file_format='PNG'
 s.render.image_settings.color_mode='RGB'
 s.render.image_settings.compression=8
-s.render.filepath=str(out/'optix'/'room_')
+s.render.filepath=str(out/'drift'/'room_')
 s.view_settings.view_transform='AgX'
 s.view_settings.look='AgX - Medium High Contrast'
 s.world=bpy.data.worlds.new('After blue hour')
@@ -104,8 +104,8 @@ def disk(name,loc,r,h,m,b=.015):
     bpy.ops.mesh.primitive_cylinder_add(vertices=96,radius=r,depth=h,location=loc)
     return finish(bpy.context.object,name,m,b)
 
-def ball(name,loc,scale,m):
-    bpy.ops.mesh.primitive_uv_sphere_add(segments=48,ring_count=32,location=loc)
+def ball(name,loc,scale,m,segments=48):
+    bpy.ops.mesh.primitive_uv_sphere_add(segments=segments,ring_count=segments*2//3,location=loc)
     o=bpy.context.object
     o.scale=scale
     for f in o.data.polygons:f.use_smooth=True
@@ -295,14 +295,18 @@ finish(bpy.context.object,'Ear',ivory)
 # Travelling playhead and a bank of spring-loaded metal pins.
 box('Sound rail',(0,-.485,.079),(5.14,.49,.158),black,.068)
 box('Rail inlay',(0,-.733,.084),(4.9,.012,.021),gold,.004)
+ball_r, bevel, width = .119, .022, .049
 pins=[]
 for i in range(69):
     x=(i-34)*.071
-    pins.append(box('Wave pin',(x,-.48,.21),(.049,.137,.4),metal if i%5 else mist,.022))
-play=ball('Amber scrubber',(0,-.48,.55),(.119,)*3,gold)
+    pin=box('Wave pin',(x,-.48,.21),(width,.137,.52),metal if i%5 else mist,bevel)
+    pin.modifiers['Edge break'].segments=10
+    pins.append(pin)
+play=ball('Amber scrubber',(0,-.48,.55),(ball_r,)*3,gold,144)
 halo=mat('Playhead ring',(.94,.31,.073),.52,.23,light=1.32)
 bpy.ops.mesh.primitive_torus_add(major_radius=1.008,minor_radius=.045,major_segments=64,location=(0,0,0),rotation=(pi/2,0,0))
-finish(bpy.context.object,'Index band',halo).parent=play
+band=finish(bpy.context.object,'Index band',halo)
+band.parent=play
 
 camdata=bpy.data.cameras.new('Dolly')
 cam=bpy.data.objects.new('Dolly',camdata)
@@ -314,13 +318,43 @@ camdata.lens=48
 def ease(t):
     t=min(1,max(t,0))
     return t*t*(3-2*t)
+
+def swell(f):
+    t=f/30
+    px=-2.33+4.49*ease((f+14)/131)+.042*sin(3.2*t+.45)
+    tops=[]
+    contact=0
+    for pin in pins:
+        x=pin.location.x
+        phase=3.92*x+2.36*t+.35
+        top=(.36+.095*sin(phase)+.022*sin(2*phase-.9)+.027*sin(6.7*x-2.2*t)
+             +.067*exp(-((abs(x-px)-(f-118)*.058)/.42)**2))
+        tops.append(top)
+        # Expand the rounded cap by the sphere radius to get the supported centre.
+        dx=max(0,abs(px-x)-(width/2-bevel))
+        if dx < ball_r+bevel:
+            contact=max(contact,top-bevel+sqrt((ball_r+bevel)**2-dx**2))
+    return px,tops,contact
+
+waves={f:swell(f) for f in range(-1,183)}
 for f in range(1,181):
-    px=-2.33+4.49*ease((f+14)/131)
+    px,tops,contact=waves[f]
+    # Let the caps under the load move with the smoothed centre at each handoff.
+    pz=sum(w*waves[f+j][2] for j,w in enumerate((1,4,6,4,1),-2))/16
+    for pin,top in zip(pins,tops):
+        influence=1-ease((abs(pin.location.x-px)-ball_r-bevel)/.24)
+        pin.location.z=top+(pz-contact)*influence-.26
+        pin.keyframe_insert('location',frame=f)
+    t=f/30
+    play.location=(px,-.48,pz)
+    play.rotation_euler=(1.02+.075*sin(3.8*t),.33*sin(px*3.92+2.36*t-.38),.87+.47*sin(2.35*t-.6))
+    play.keyframe_insert('location',frame=f)
+    play.keyframe_insert('rotation_euler',frame=f)
     if f<=48:
         t=(f-1)/47
         cam.location=(px+1.66-.72*t,-2.62-.119*t,1.025+.26*t)
         target=Vector((px+.24-.17*t,-.48,.439+.051*t))
-        focus=Vector((px,-.48,.604))-cam.location
+        focus=play.location-cam.location
         camdata.dof.focus_distance=focus.length
         camdata.dof.aperture_fstop=1.45
         camdata.lens=54
@@ -340,20 +374,6 @@ for f in range(1,181):
     cam.keyframe_insert('rotation_euler',frame=f)
     for prop in ['focus_distance','aperture_fstop']:
         camdata.dof.keyframe_insert(prop,frame=f)
-    play.location=(px,-.48,.604+.074*sin(px*4.4)+.036*sin(px*8)+.22*exp(-((f-108)/6)**2)-.112*exp(-((f-118)/3)**2))
-    play.rotation_euler=(0,px*7,px*.83)
-    play.keyframe_insert('location',frame=f)
-    play.keyframe_insert('rotation_euler',frame=f)
-    for i,o in enumerate(pins):
-        x=o.location.x
-        delta=x-px
-        h=.093+.13*(.5+.5*sin(x*5+f*.08))*(.6+.4*sin(i*3.1))+.165*exp(-((delta+.28)/.32)**2)
-        h+=.14*exp(-((abs(delta)-(f-118)*.085)/.45)**2)
-        if abs(delta)<.29:h=min(h,play.location.z-.31)
-        o.location.z=(.153+h)/2
-        o.scale.z=(.153+h)/.4
-        o.keyframe_insert("scale",frame=f)
-        o.keyframe_insert('location',frame=f)
 assert len(list((root/'assets/ui').glob('ui????.png')))==s.frame_end
 s.frame_set(1)
-bpy.ops.wm.save_as_mainfile(filepath=str(out/'帧记-推镜.blend'),relative_remap=True)
+bpy.ops.wm.save_as_mainfile(filepath=str(out/'帧记-随波.blend'),relative_remap=True)

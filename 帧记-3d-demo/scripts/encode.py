@@ -4,11 +4,11 @@ import subprocess
 from pathlib import Path
 
 folder = Path(__file__).resolve().parents[1] / "preview"
-movie = folder / "帧记-光影预览.mp4"
-assert all((folder / "optix" / f"room_{n:04}.png").is_file() for n in range(1,181))
+movie = folder / "帧记-随波预览.mp4"
+assert all((folder / "drift" / f"room_{n:04}.png").is_file() for n in range(1,181))
 subprocess.run([
     "ffmpeg", "-v", "error", "-y", "-framerate", "30", "-start_number", "1",
-    "-i", str(folder/"optix"/"room_%04d.png"), "-i", str(folder/"original-ambience.wav"),
+    "-i", str(folder/"drift"/"room_%04d.png"), "-i", str(folder/"original-ambience.wav"),
     "-t", "6", "-vf", "scale=out_color_matrix=bt709,format=yuv420p",
     "-c:v", "libx264", "-crf", "15", "-preset", "medium",
     "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709",
